@@ -1,6 +1,6 @@
 # Barterman
 
-Barterman is organized as a Vite/React frontend in `frontend/` and an Express API in `server/`.
+Barterman is organized as a Vite/React frontend in `frontend/` and an Express API in `backend/`.
 
 ## Requirements
 
@@ -25,12 +25,12 @@ Sign-in uses Firebase Authentication (Google and email/password); Firebase is us
 ## Run the backend
 
 ```powershell
-cd server
+cd backend
 npm install
 npm run dev
 ```
 
-The API runs on port 5000 by default. Copy `server/.env.example` to `server/.env` and set:
+The API runs on port 5000 by default. Copy `backend/.env.example` to `backend/.env` and set:
 
 - `MONGODB_URI`: MongoDB Atlas connection string. All application data is stored in MongoDB. The server exits at startup if it can't connect.
 - `FIREBASE_PROJECT_ID`: used only to verify Firebase sign-in tokens.
@@ -87,7 +87,7 @@ The root `npm run client` command remains available as an alias for the frontend
 
 ## Deploy: website on Firebase Hosting, API on Render
 
-1. **API on Render:** push this repository to GitHub, then in Render choose **New > Blueprint** and select the repo. `render.yaml` creates the `barterman-api` web service from `server/`. Enter `MONGODB_URI` and the three `CLOUDINARY_*` values when prompted. In MongoDB Atlas > Network Access, allow `0.0.0.0/0`, because Render's free plan has no fixed IP.
+1. **API on Render:** push this repository to GitHub, then in Render choose **New > Blueprint** and select the repo. `render.yaml` creates the `barterman-api` web service from `backend/`. Enter `MONGODB_URI` and the three `CLOUDINARY_*` values when prompted. In MongoDB Atlas > Network Access, allow `0.0.0.0/0`, because Render's free plan has no fixed IP.
 2. **Point the website at the API:** set `VITE_API_URL` in `frontend/.env.production` to the Render service URL (default `https://barterman-api.onrender.com`).
 3. **Website on Firebase Hosting:** sign in to the Firebase CLI with an account that has access to the `bartermanfsd` project, then run `firebase deploy --only hosting` from the repository root. `firebase.json` builds `frontend/` first and serves `frontend/dist` with SPA routing. The site is served at `https://bartermanfsd.web.app`, which Firebase Authentication allows by default.
 

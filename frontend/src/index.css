@@ -4285,9 +4285,9 @@ input:focus, select:focus, textarea:focus {
 .so-listing-noimage { display: grid; place-items: center; background: #f1f2ef; color: var(--text-secondary); font-weight: 700; }
 .so-listing strong { display: block; overflow: hidden; color: var(--charcoal); font-size: .92rem; text-overflow: ellipsis; white-space: nowrap; }
 .so-listing span { color: var(--text-secondary); font-size: .76rem; }
-.so-status { padding: .22rem .65rem; border-radius: 999px; background: #eceee9; color: var(--text-secondary); font-size: .7rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; }
+.so-status { padding: .22rem .65rem; border-radius: 999px; background: #eceee9; color: var(--black); font-size: .7rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; }
 .so-status-pending { background: #fdf6e3; color: #7a5b12; }
-.so-status-accepted { background: var(--teal); color: #fff; }
+.so-status-accepted { background: var(--teal); color: black; }
 .so-status-countered { background: var(--pale-sage); color: var(--teal); }
 .so-status-rejected { background: #fff1ec; color: #b4412a; }
 .so-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.5rem; }
@@ -4299,7 +4299,7 @@ input:focus, select:focus, textarea:focus {
 .so-amount strong { color: var(--charcoal); font-size: 1.6rem; font-weight: 800; letter-spacing: -.02em; }
 .so-amount small { color: var(--text-secondary); font-size: .72rem; }
 .so-note { padding: .65rem .85rem; border-radius: 10px; background: #fafbf9; color: var(--charcoal); font-size: .88rem; }
-.so-outcome { color: var(--text-secondary); font-size: .84rem; }
+.so-outcome { color: var(--black); font-size: .84rem; }
 .so-outcome strong { color: var(--charcoal); }
 .so-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .so-actions .primary, .so-actions .secondary { min-height: 2.5rem; padding-inline: 1.1rem; }
