@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   EmailAuthProvider,
   GoogleAuthProvider,
@@ -23,13 +23,14 @@ import type { AppUser, ProfileDetails } from "@/types/user"
 
 /**
  * loading       – checking Firebase / syncing with the API
+ * sync-error    – Firebase is signed in, but Barterman session sync needs a retry
  * signed-out    – no Firebase user
  * unverified     – email/password account whose email isn't verified yet
  * needs-password – new Google sign-up that hasn't created a Barterman password yet
  * needs-profile  – signed in, but Complete Profile hasn't been saved
  * ready          – signed in with a complete MongoDB profile
  */
-export type AuthStatus = "loading" | "signed-out" | "unverified" | "needs-password" | "needs-profile" | "ready"
+export type AuthStatus = "loading" | "sync-error" | "signed-out" | "unverified" | "needs-password" | "needs-profile" | "ready"
 
 type RegisterInput = { name: string; email: string; password: string }
 
@@ -43,6 +44,7 @@ type AuthContextValue = {
   collegesByDomain: Record<string, string>
   /** Error from the last session sync (for example, a non-college email). Shown on the sign-in screen. */
   authError: string
+  retrySession: () => void
   clearAuthError: () => void
   signInWithGoogle: () => Promise<void>
   signInWithEmail: (email: string, password: string) => Promise<void>
@@ -91,42 +93,62 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [collegesByDomain, setCollegesByDomain] = useState<Record<string, string>>({})
   const [authError, setAuthError] = useState("")
 
-  // Creates or loads the MongoDB user for this Firebase account. On failure the Firebase
-  // session is ended too, so the app is never half signed in.
+  const syncAttempt = useRef(0)
   const syncSession = useCallback(async (account: FirebaseUser) => {
+    if (firebaseAuth?.currentUser !== account) return
+    const attempt = ++syncAttempt.current
+    const isCurrent = () => syncAttempt.current === attempt && firebaseAuth?.currentUser === account
+    setAuthError("")
+    setStatus("loading")
     try {
       const { user: appUser } = await apiRequest<{ user: AppUser }>("/auth/session", {
         method: "POST",
         body: { name: account.displayName ?? undefined },
       })
-      if (firebaseAuth?.currentUser?.uid !== account.uid) return
+      if (!isCurrent()) return
       setUser(appUser)
       setStatus(statusAfterSync(account, appUser))
     } catch (error) {
+      if (!isCurrent()) return
       setUser(null)
       setAuthError(error instanceof ApiError ? error.message : "We couldn't finish signing you in. Please try again.")
-      if (firebaseAuth) await firebaseSignOut(firebaseAuth).catch(() => undefined)
-      setStatus("signed-out")
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        try {
+          await firebaseSignOut(firebaseAuth)
+        } catch {
+          if (isCurrent()) setStatus("sync-error")
+        }
+        return
+      }
+      setStatus("sync-error")
     }
   }, [])
 
+  const retrySession = useCallback(() => {
+    const account = firebaseAuth?.currentUser
+    if (account) void syncSession(account)
+  }, [syncSession])
+
   useEffect(() => {
     if (!firebaseAuth) return
-    return onAuthStateChanged(firebaseAuth, (account) => {
+    const unsubscribe = onAuthStateChanged(firebaseAuth, (account) => {
+      syncAttempt.current += 1
       setFirebaseUser(account)
+      setUser(null)
       if (!account) {
-        setUser(null)
         setStatus("signed-out")
         return
       }
       if (needsEmailVerification(account)) {
-        setUser(null)
         setStatus("unverified")
         return
       }
-      setStatus("loading")
       void syncSession(account)
     })
+    return () => {
+      syncAttempt.current += 1
+      unsubscribe()
+    }
   }, [syncSession])
 
   useEffect(() => {
@@ -214,7 +236,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await reload(current)
     if (!current.emailVerified) return false
     await current.getIdToken(true) // refresh so the token carries email_verified = true
-    setStatus("loading")
     await syncSession(current)
     return true
   }, [syncSession])
@@ -242,6 +263,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       allowedEmailDomains,
       collegesByDomain,
       authError: authError || (isFirebaseConfigured ? "" : NOT_CONFIGURED),
+      retrySession,
       clearAuthError,
       signInWithGoogle,
       signInWithEmail,
@@ -253,7 +275,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       saveProfile,
       signOut,
     }),
-    [status, user, firebaseUser, allowedEmailDomains, collegesByDomain, authError, clearAuthError, signInWithGoogle, signInWithEmail, registerWithEmail, sendPasswordReset, resendVerificationEmail, createPassword, confirmEmailVerified, saveProfile, signOut],
+    [status, user, firebaseUser, allowedEmailDomains, collegesByDomain, authError, retrySession, clearAuthError, signInWithGoogle, signInWithEmail, registerWithEmail, sendPasswordReset, resendVerificationEmail, createPassword, confirmEmailVerified, saveProfile, signOut],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

@@ -60,7 +60,11 @@
 /* ─── Product grid ─── */
 .product-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 1.5rem; }
 .product-card { min-width: 0; }
-.product-card.clickable { cursor: pointer; }
+.product-card.clickable { position: relative; cursor: pointer; }
+.listing-card-link::after { content: ""; position: absolute; inset: 0; }
+.listing-card-link:focus-visible::after { outline: 2px solid currentColor; outline-offset: 3px; }
+.product-card .image-wrap button { z-index: 1; }
+.product-card .image-wrap button:disabled { cursor: wait; opacity: .55; }
 .product-card h3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: .6rem; font-size: .9rem; color: #111827; }
 .product-card p { font-size: .74rem; color: #9ca3af; margin-top: .2rem; }
 .price { display: flex; justify-content: space-between; align-items: center; margin-top: .5rem; font-size: .75rem; }
@@ -68,9 +72,9 @@
 .price span { color: #9ca3af; }
 .image-wrap { position: relative; aspect-ratio: 4/3; overflow: hidden; border-radius: 10px; background: #f3f4f6; }
 .image-wrap img { width: 100%; height: 100%; object-fit: cover; }
-.image-wrap span, .image-wrap b { position: absolute; top: .5rem; background: rgba(255,255,255,.95); backdrop-filter: blur(4px); padding: .2rem .45rem; border-radius: 5px; font-size: .62rem; font-weight: 700; letter-spacing: .04em; color: #1a1b1e; }
+.image-wrap span, .image-wrap button { position: absolute; top: .5rem; background: rgba(255,255,255,.95); backdrop-filter: blur(4px); padding: .2rem .45rem; border-radius: 5px; font-size: .62rem; font-weight: 700; letter-spacing: .04em; color: #1a1b1e; }
 .image-wrap span { left: .5rem; }
-.image-wrap b { right: .5rem; border-radius: 999px; }
+.image-wrap button { right: .5rem; border-radius: 999px; }
 
 /* ─── Buttons ─── */
 .primary, .secondary, .dark { border-radius: 8px; padding: .72rem 1.1rem; font-weight: 600; font-size: .875rem; }
@@ -1051,7 +1055,7 @@ h1, h2, h3, .brand, .phone-hero-title h1 strong, .product-card h3,
 .landing-final .outline-button { background: transparent; color: var(--surface-white); border-color: var(--text-secondary); }
 .landing-dark .how-grid, .landing-dark .how-grid article { border-color: var(--sand-beige); }
 .landing-dark .how-grid article > span, .landing-dark .eyebrow { color: var(--pale-orange); }
-.image-wrap b:hover, .review-meta span { color: var(--burnt-orange); }
+.image-wrap button:hover, .review-meta span { color: var(--burnt-orange); }
 .success { color: var(--orange-hover); }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible,
 textarea:focus-visible { outline: 2px solid var(--burnt-orange); outline-offset: 3px; }
@@ -1470,10 +1474,10 @@ main:not(.public-landing) { animation: page-arrive .38s var(--ui-ease) both; }
 }
 
 /* ─── Utility helpers ─── */
-.image-wrap b { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; color: #6b7280; cursor: pointer; transition: color .2s ease, transform .2s ease; }
-.image-wrap b:hover { color: #e11d48; filter: none; transform: scale(1.08); }
-.image-wrap b.wishlist-active { color: #e11d48; }
-.image-wrap b.wishlist-active svg { fill: currentColor; }
+.image-wrap button { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; color: #6b7280; cursor: pointer; transition: color .2s ease, transform .2s ease; }
+.image-wrap button:hover { color: #e11d48; filter: none; transform: scale(1.08); }
+.image-wrap button.wishlist-active { color: #e11d48; }
+.image-wrap button.wishlist-active svg { fill: currentColor; }
 .reply button { display: flex; align-items: center; gap: .4rem; padding: .55rem .9rem; }
 
 /* ─── Responsive ─── */
@@ -2344,7 +2348,7 @@ h1, h2, h3, .brand, .phone-hero-title h1 strong, .product-card h3,
 .landing-final .outline-button { background: transparent; color: var(--surface-white); border-color: var(--text-secondary); }
 .landing-dark .how-grid, .landing-dark .how-grid article { border-color: var(--stone-grey); }
 .landing-dark .how-grid article > span, .landing-dark .eyebrow { color: var(--sage); }
-.success, .image-wrap b:hover, .review-meta span { color: var(--deep-teal); }
+.success, .image-wrap button:hover, .review-meta span { color: var(--deep-teal); }
 .landing-flip-words p > span { color: var(--teal); }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible,
 textarea:focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; }
@@ -2415,30 +2419,17 @@ input:focus, select:focus, textarea:focus {
   .auth-copy { margin: 2.5rem 0 1.75rem; }
   .profile-form { grid-template-columns: 1fr; gap: .85rem; }
 }
-.market-search {
-  display: flex;
-  align-items: center;
-  gap: .65rem;
-  width: min(100%, 36rem);
-  margin: .75rem 0;
-  padding: 0 .9rem;
+.market-title-row { justify-content: flex-start; align-items: center; flex-wrap: wrap; gap: .65rem 1rem; }
+.market-gooey-search { flex: 0 1 314px; max-width: 100%; justify-content: flex-start; }
+.market-gooey-surface {
+  background-color: var(--surface-white);
+  color: var(--deep-teal);
   border: 1px solid var(--stone-grey);
-  border-radius: 10px;
-  background: var(--surface-white);
-  color: var(--text-secondary);
-}
-.market-search-icon { flex: 0 0 auto; color: var(--teal); }
-.market-search input {
-  min-width: 0;
-  padding: .8rem 0;
-  border: 0;
-  background: transparent;
-  color: var(--charcoal);
-  outline: none;
   box-shadow: none;
 }
-.market-search input:focus { border: 0; outline: none; box-shadow: none; }
-.market-search:focus-within { border-color: var(--teal); box-shadow: 0 0 0 3px rgb(47 117 109 / 12%); }
+.market-gooey-search :is(button, input):focus-visible { outline-color: var(--charcoal); }
+.gooey-input-field:focus { box-shadow: none; }
+.gooey-input-field::-webkit-search-cancel-button { cursor: pointer; }
 .market-empty { padding: 2.5rem 0; text-align: center; }
 .profile-link { display: inline-flex; align-items: center; gap: .4rem; }
 .about-landing-shell { grid-template-columns: minmax(0, 1.15fr) minmax(18rem, .85fr); }

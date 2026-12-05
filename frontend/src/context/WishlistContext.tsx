@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { fetchWishlistIds, removeFromWishlist, saveToWishlist } from "../lib/wishlist"
 import { useAuth } from "./AuthContext"
 
@@ -12,6 +12,8 @@ type WishlistValue = {
   toggle: (listingId: string) => Promise<WishlistToggleResult>
   /** Message from the last failed save or remove, for the page to show. */
   error: string
+  loadStatus: "idle" | "loading" | "ready" | "error"
+  retry: () => void
   clearError: () => void
 }
 
@@ -23,22 +25,36 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
   const userId = status === "ready" ? user?.id : undefined
   const [savedIds, setSavedIds] = useState<ReadonlySet<string>>(new Set())
   const [error, setError] = useState("")
-  const pending = useRef(new Set<string>())
+  const [loadStatus, setLoadStatus] = useState<WishlistValue["loadStatus"]>("idle")
+  const [reloadKey, setReloadKey] = useState(0)
+  const requestScope = useRef<Set<string> | null>(null)
+  const retry = useCallback(() => setReloadKey((key) => key + 1), [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSavedIds(new Set())
+    setError("")
+    setLoadStatus(userId ? "loading" : "idle")
     if (!userId) return
-    let cancelled = false
+    const pending = new Set<string>()
+    requestScope.current = pending
     fetchWishlistIds()
-      .then((ids) => { if (!cancelled) setSavedIds(new Set(ids)) })
-      .catch(() => {})
-    return () => { cancelled = true }
-  }, [userId])
+      .then((ids) => {
+        if (requestScope.current !== pending) return
+        setSavedIds(new Set(ids))
+        setLoadStatus("ready")
+      })
+      .catch(() => {
+        if (requestScope.current === pending) setLoadStatus("error")
+      })
+    return () => { requestScope.current = null }
+  }, [userId, reloadKey])
 
   const toggle = useCallback(
     async (listingId: string): Promise<WishlistToggleResult> => {
       if (!userId) return "sign-in"
-      if (pending.current.has(listingId)) return savedIds.has(listingId) ? "saved" : "removed"
+      const pending = requestScope.current
+      if (loadStatus !== "ready" || !pending) return "error"
+      if (pending.has(listingId)) return savedIds.has(listingId) ? "saved" : "removed"
       const willSave = !savedIds.has(listingId)
       const apply = (save: boolean) =>
         setSavedIds((previous) => {
@@ -48,7 +64,7 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
           return next
         })
 
-      pending.current.add(listingId)
+      pending.add(listingId)
       apply(willSave) // optimistic
       setError("")
       try {
@@ -56,22 +72,24 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
         else await removeFromWishlist(listingId)
         return willSave ? "saved" : "removed"
       } catch (cause) {
-        apply(!willSave)
-        setError(cause instanceof Error ? cause.message : "We couldn't update your wishlist.")
+        if (requestScope.current === pending) {
+          apply(!willSave)
+          setError(cause instanceof Error ? cause.message : "We couldn't update your wishlist.")
+        }
         return "error"
       } finally {
-        pending.current.delete(listingId)
+        pending.delete(listingId)
       }
     },
-    [userId, savedIds],
+    [userId, savedIds, loadStatus],
   )
 
   const isSaved = useCallback((listingId: string) => savedIds.has(listingId), [savedIds])
   const clearError = useCallback(() => setError(""), [])
 
   const value = useMemo(
-    () => ({ savedIds, count: savedIds.size, isSaved, toggle, error, clearError }),
-    [savedIds, isSaved, toggle, error, clearError],
+    () => ({ savedIds, count: savedIds.size, isSaved, toggle, error, clearError, loadStatus, retry }),
+    [savedIds, isSaved, toggle, error, clearError, loadStatus, retry],
   )
   return <WishlistContext.Provider value={value}>{children}</WishlistContext.Provider>
 }
