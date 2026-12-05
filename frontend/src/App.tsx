@@ -1,9 +1,10 @@
 import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react"
 import { motion, useMotionValueEvent, useScroll } from "motion/react"
 import { ContainerScroll } from "./components/ui/container-scroll-animation"
+import { GooeyInput } from "./components/ui/gooey-input"
 import { FlipWords } from "./components/ui/flip-words"
 import RequestCampus from "./pages/RequestCampus"
-import { AuthLoading, CompleteProfile, CreatePassword, ForgotPassword, OnboardingNext, Register, SignIn, VerifyEmail } from "./pages/AuthFlow"
+import { AuthLoading, AuthSessionError, CompleteProfile, CreatePassword, ForgotPassword, OnboardingNext, Register, SignIn, VerifyEmail } from "./pages/AuthFlow"
 import { useAuth, type AuthStatus } from "./context/AuthContext"
 import { useRealtime } from "./context/RealtimeContext"
 import { Avatar } from "./components/Avatar"
@@ -137,7 +138,7 @@ const products = [
   },
 ]
 
-const currentRoute = () => (window.location.pathname || "/") as Route
+const currentRoute = () => (window.location.pathname.replace(/\/+$/, "") || "/") as Route
 
 function useRoute() {
   const [route, setRoute] = useState<Route>(currentRoute)
@@ -650,30 +651,34 @@ const MARKET_SORTS: Array<{ value: ListingSort; label: string }> = [
 
 const MARKET_PAGE_SIZE = 24
 
-function ListingCard({ listing, saved, onToggleSaved, onOpen }: {
+function ListingLink({ route, go, children }: { route: Route; go: (route: Route) => void; children: string }) {
+  return (
+    <a className="listing-card-link" href={route} onClick={(event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+      event.preventDefault()
+      go(route)
+    }}>{children}</a>
+  )
+}
+
+function ListingCard({ listing, saved, saveDisabled, onToggleSaved, go }: {
   listing: Listing
   saved: boolean
-  onToggleSaved: (event: React.MouseEvent) => void
-  onOpen: () => void
+  saveDisabled: boolean
+  onToggleSaved: () => void
+  go: (route: Route) => void
 }) {
   const cover = primaryImageUrl(listing)
   return (
-    <article
-      className="product-card clickable"
-      role="link"
-      tabIndex={0}
-      aria-label={listing.title}
-      onClick={onOpen}
-      onKeyDown={(event) => { if (event.key === "Enter") onOpen() }}
-    >
+    <article className="product-card clickable">
       <div className="image-wrap">
         {cover && <img src={cover} alt="" loading="lazy" />}
         <span>{listing.status === "active" ? listingTag(listing) : statusLabel(listing.status).toUpperCase()}</span>
-        <b role="button" aria-label={saved ? "Remove from wishlist" : "Add to wishlist"} aria-pressed={saved} className={saved ? "wishlist-active" : ""} onClick={onToggleSaved}>
+        <button type="button" aria-label={saved ? "Remove from wishlist" : "Add to wishlist"} aria-pressed={saved} className={saved ? "wishlist-active" : ""} onClick={onToggleSaved} disabled={saveDisabled}>
           <HeartIcon filled={saved} />
-        </b>
+        </button>
       </div>
-      <h3>{listing.title}</h3>
+      <h3><ListingLink route={`/product/${encodeURIComponent(listing.id)}`} go={go}>{listing.title}</ListingLink></h3>
       <div className="product-seller-review">
         <span>{listing.seller.name}</span>
         {listing.condition && <span> | {listing.condition}</span>}
@@ -682,6 +687,18 @@ function ListingCard({ listing, saved, onToggleSaved, onOpen }: {
         <strong>{formatListingPrice(listing)}</strong>
       </div>
     </article>
+  )
+}
+
+function WishlistLoadFeedback() {
+  const { loadStatus, retry } = useWishlist()
+  if (loadStatus === "loading") return <p className="market-status" role="status">Loading your wishlist…</p>
+  if (loadStatus !== "error") return null
+  return (
+    <div className="listing-alert-error" role="alert">
+      Couldn't load your wishlist.{" "}
+      <button type="button" className="market-inline-link" onClick={retry}>Try again</button>
+    </div>
   )
 }
 
@@ -710,6 +727,7 @@ function Marketplace({ go }: { go: (route: Route) => void }) {
   const [hasMore, setHasMore] = useState(false)
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading")
   const [loadingMore, setLoadingMore] = useState(false)
+  const listingRequestScope = useRef<{ loadingMore: boolean } | null>(null)
   const [loadError, setLoadError] = useState("")
   const [reloadKey, setReloadKey] = useState(0)
   // Hearts on the sample cards only (they aren't real listings, so they aren't saved to the account).
@@ -743,14 +761,16 @@ function Marketplace({ go }: { go: (route: Route) => void }) {
     return () => { cancelled = true }
   }, [wishlistMode, authStatus, reloadKey])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    setLoadingMore(false)
     if (wishlistMode) return
-    let cancelled = false
+    const scope = { loadingMore: false }
+    listingRequestScope.current = scope
     setLoadState("loading")
     setLoadError("")
     fetchListings({ q: searchTerm, sort, page: 1, limit: MARKET_PAGE_SIZE, ...filter.query })
       .then((result) => {
-        if (cancelled) return
+        if (listingRequestScope.current !== scope) return
         setListings(result.items)
         setTotal(result.total)
         setPage(1)
@@ -758,36 +778,44 @@ function Marketplace({ go }: { go: (route: Route) => void }) {
         setLoadState("ready")
       })
       .catch((error: unknown) => {
-        if (cancelled) return
+        if (listingRequestScope.current !== scope) return
         setLoadError(error instanceof Error ? error.message : "We couldn't load listings.")
         setLoadState("error")
       })
-    return () => { cancelled = true }
+    return () => { listingRequestScope.current = null }
   }, [searchTerm, sort, filter, reloadKey, wishlistMode])
 
   const loadMore = async () => {
+    const scope = listingRequestScope.current
+    if (!scope || scope.loadingMore) return
+    scope.loadingMore = true
     setLoadingMore(true)
+    setLoadError("")
     try {
       const result = await fetchListings({ q: searchTerm, sort, page: page + 1, limit: MARKET_PAGE_SIZE, ...filter.query })
+      if (listingRequestScope.current !== scope) return
       setListings((current) => [...current, ...result.items.filter((item) => !current.some((existing) => existing.id === item.id))])
       setTotal(result.total)
       setPage(result.page)
       setHasMore(result.hasMore)
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : "We couldn't load more listings.")
+      if (listingRequestScope.current === scope) {
+        setLoadError(error instanceof Error ? error.message : "We couldn't load more listings.")
+      }
     } finally {
-      setLoadingMore(false)
+      if (listingRequestScope.current === scope) {
+        scope.loadingMore = false
+        setLoadingMore(false)
+      }
     }
   }
 
-  const toggleSavedItem = (key: string, event?: React.MouseEvent) => {
-    event?.stopPropagation()
+  const toggleSavedItem = (key: string) => {
     setSavedItems((previous) => ({ ...previous, [key]: !previous[key] }))
   }
 
   // Real listings are saved to the student's account; signed-out visitors are asked to sign in.
-  const toggleWishlist = (listingId: string, event: React.MouseEvent) => {
-    event.stopPropagation()
+  const toggleWishlist = (listingId: string) => {
     void wishlist.toggle(listingId).then((result) => {
       if (result === "sign-in") go("/sign-in")
     })
@@ -819,22 +847,22 @@ function Marketplace({ go }: { go: (route: Route) => void }) {
   return (
     <main>
       <section className="market-head">
-        <div className="title-row">
+        <div className="title-row market-title-row">
           <h1>Fresh on {user?.college || "campus"}</h1>
-        </div>
-        <label className="market-search">
-          <svg className="market-search-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-            <circle cx="11" cy="11" r="7" />
-            <path d="m20 20-4-4" />
-          </svg>
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
+          <GooeyInput
+            className="market-gooey-search"
+            classNames={{
+              buttonRow: "market-gooey-surface",
+              bubbleSurface: "market-gooey-surface",
+            }}
+            label="Search marketplace listings"
             placeholder="Search listings"
-            aria-label="Search marketplace listings"
+            collapsedWidth={184}
+            expandedWidth={264}
+            value={query}
+            onValueChange={setQuery}
           />
-        </label>
+        </div>
         <div className="filters" role="group" aria-label="Filter listings">
           {MARKET_FILTERS.map((item) => (
             <button key={item.id} type="button" className={item.id === filterId ? "active" : ""} aria-pressed={item.id === filterId} onClick={() => chooseFilter(item.id)}>
@@ -860,6 +888,7 @@ function Marketplace({ go }: { go: (route: Route) => void }) {
           <span>{countLabel}</span>
         </div>
 
+        <WishlistLoadFeedback />
         {wishlist.error && (
           <p className="listing-alert-error market-wishlist-error" role="alert">
             {wishlist.error}{" "}
@@ -876,20 +905,21 @@ function Marketplace({ go }: { go: (route: Route) => void }) {
                 <button type="button" className="secondary" onClick={() => setReloadKey((key) => key + 1)}>Try again</button>
               </div>
             )}
-            {savedState === "ready" && visibleSaved.length > 0 && (
+            {savedState === "ready" && wishlist.loadStatus === "ready" && visibleSaved.length > 0 && (
               <div className="product-grid">
                 {visibleSaved.map((listing) => (
                   <ListingCard
                     key={listing.id}
                     listing={listing}
                     saved
-                    onToggleSaved={(event) => toggleWishlist(listing.id, event)}
-                    onOpen={() => go(`/product/${listing.id}`)}
+                    saveDisabled={false}
+                    onToggleSaved={() => toggleWishlist(listing.id)}
+                    go={go}
                   />
                 ))}
               </div>
             )}
-            {savedState === "ready" && visibleSaved.length === 0 && (
+            {savedState === "ready" && wishlist.loadStatus === "ready" && visibleSaved.length === 0 && (
               <div className="market-empty market-wishlist-empty">
                 <p>
                   {searchTerm
@@ -922,20 +952,21 @@ function Marketplace({ go }: { go: (route: Route) => void }) {
                 <article
                   className={product.route ? "product-card clickable" : "product-card"}
                   key={product.name}
-                  onClick={() => product.route && go(product.route)}
                 >
                   <div className="image-wrap">
                     <img src={product.image} alt="" />
                     <span>{product.tag}</span>
-                    <b
+                    <button
+                      type="button"
+                      aria-pressed={Boolean(savedItems[product.name])}
                       aria-label={savedItems[product.name] ? "Remove from saved" : "Save"}
                       className={savedItems[product.name] ? "wishlist-active" : ""}
-                      onClick={(event) => toggleSavedItem(product.name, event)}
+                      onClick={() => toggleSavedItem(product.name)}
                     >
                       <HeartIcon filled={Boolean(savedItems[product.name])} />
-                    </b>
+                    </button>
                   </div>
-                  <h3>{product.name}</h3>
+                  <h3>{product.route ? <ListingLink route={product.route} go={go}>{product.name}</ListingLink> : product.name}</h3>
                   <div className="product-seller-review">
                     <span>{product.seller}</span>
                     <span> | <b>★ {product.rating}</b> · {product.reviews} reviews</span>
@@ -956,8 +987,9 @@ function Marketplace({ go }: { go: (route: Route) => void }) {
                 key={listing.id}
                 listing={listing}
                 saved={wishlist.isSaved(listing.id)}
-                onToggleSaved={(event) => toggleWishlist(listing.id, event)}
-                onOpen={() => go(`/product/${listing.id}`)}
+                saveDisabled={authStatus === "ready" && wishlist.loadStatus !== "ready"}
+                onToggleSaved={() => toggleWishlist(listing.id)}
+                go={go}
               />
             ))}
           </div>
@@ -969,6 +1001,7 @@ function Marketplace({ go }: { go: (route: Route) => void }) {
           </p>
         )}
 
+        {!wishlistMode && loadState === "ready" && loadError && <p className="market-status-error" role="alert">{loadError}</p>}
         {!wishlistMode && loadState === "ready" && hasMore && (
           <button className="secondary centered" type="button" disabled={loadingMore} onClick={() => void loadMore()}>
             {loadingMore ? "Loading…" : `Load ${Math.min(MARKET_PAGE_SIZE, total - listings.length)} More Listings`}
@@ -1173,6 +1206,7 @@ function ProductView({ go, navigate, view }: { go: (route: Route) => void; navig
 
   const [offerOpen, setOfferOpen] = useState(false)
   const { status: viewerStatus } = useAuth()
+  const saveDisabled = canWishlist && viewerStatus === "ready" && wishlist.loadStatus !== "ready"
 
   // Saves a real offer in the buyer's conversation with the seller, then opens that chat.
   const submitOffer = async (amount: number, note: string) => {
@@ -1334,7 +1368,7 @@ function ProductView({ go, navigate, view }: { go: (route: Route) => void; navig
             </>
           ) : (
             <>
-              <button type="button" className="mobile-action-button" onClick={toggleSaved} aria-pressed={saved}>
+              <button type="button" className="mobile-action-button" onClick={toggleSaved} aria-pressed={saved} disabled={saveDisabled}>
                 <span className={saved ? "mobile-action-icon saved" : "mobile-action-icon"} aria-hidden="true">♡</span>
                 <small>{saved ? "Saved" : "Save"}</small>
               </button>
@@ -1350,6 +1384,8 @@ function ProductView({ go, navigate, view }: { go: (route: Route) => void; navig
           </button>
         </section>
 
+        {canWishlist && <WishlistLoadFeedback />}
+        {canWishlist && wishlist.error && <p className="pdp-offer-error" role="alert">{wishlist.error}</p>}
         {!view.isOwner && offerOpen && (
           <section className="mobile-section-block">
             <OfferForm view={view} onSubmit={submitOffer} onCancel={() => setOfferOpen(false)} />
@@ -1518,9 +1554,10 @@ function ProductView({ go, navigate, view }: { go: (route: Route) => void; navig
                   </button>
                 </div>
                 {offerOpen && <OfferForm view={view} onSubmit={submitOffer} onCancel={() => setOfferOpen(false)} />}
-                <button type="button" className={`pdp-save-button${saved ? " is-saved" : ""}`} onClick={toggleSaved} aria-pressed={saved}>
+                <button type="button" className={`pdp-save-button${saved ? " is-saved" : ""}`} onClick={toggleSaved} aria-pressed={saved} disabled={saveDisabled}>
                   <HeartIcon filled={saved} /> {saved ? "Saved to wishlist" : "Save to wishlist"}
                 </button>
+                {canWishlist && <WishlistLoadFeedback />}
                 {wishlist.error && <p className="pdp-offer-error" role="alert">{wishlist.error}</p>}
               </>
             )}
@@ -2896,6 +2933,7 @@ function resolveGuard(route: Route, status: AuthStatus): GuardTarget {
   const isAuthRoute = AUTH_ROUTES.includes(route)
   switch (status) {
     case "loading":
+    case "sync-error":
       return null
     case "signed-out":
       return isProtected || route === "/verify-email" || route === "/create-password" || route === "/complete-profile" || route === "/onboarding-next" ? "/sign-in" : null
@@ -2929,6 +2967,16 @@ function takeReturnTo(): string {
   return DEFAULT_AFTER_AUTH
 }
 
+function productIdFromRoute(route: string): string | null {
+  const match = /^\/product\/([^/]+)$/.exec(route)
+  if (!match) return null
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return null
+  }
+}
+
 export default function App() {
   const { route, go, navigate } = useRoute()
   const auth = useAuth()
@@ -2946,18 +2994,21 @@ export default function App() {
     await auth.signOut()
   }
 
-  const waitingForAuth = auth.status === "loading" && (PROTECTED_ROUTES.includes(route) || AUTH_ROUTES.includes(route))
-  if (guardTarget || waitingForAuth) return <AuthLoading />
+  const requiresAccount = PROTECTED_ROUTES.includes(route) || AUTH_ROUTES.includes(route)
+  if (auth.status === "sync-error" && requiresAccount) return <AuthSessionError />
+  if (guardTarget || (auth.status === "loading" && requiresAccount)) return <AuthLoading />
 
   const authRoute = AUTH_ROUTES.includes(route)
-  const signedIn = auth.status !== "signed-out" && auth.status !== "loading"
+  const signedIn = auth.status !== "signed-out" && auth.status !== "loading" && auth.status !== "sync-error"
+  const listingId = productIdFromRoute(route)
+  const knownRoute = authRoute || PROTECTED_ROUTES.includes(route) || route === "/" || route === "/marketplace" || route === "/request-campus" || listingId !== null
   return (
     <>
       {!authRoute && <Header go={go} route={route} signedIn={signedIn} onSignOut={() => void handleSignOut()} />}
       {route === "/" && <PublicLanding go={go} />}
       {route === "/marketplace" && <Marketplace go={go} />}
-      {route.startsWith("/product/") && (
-        <Product key={route} go={go} navigate={navigate} listingId={decodeURIComponent(route.slice("/product/".length))} />
+      {listingId !== null && (
+        <Product key={route} go={go} navigate={navigate} listingId={listingId} />
       )}
       {route === "/seller-hub" && <SellerHub go={go} navigate={navigate} />}
       {route === "/sell" && <Sell go={go} />}
@@ -2971,6 +3022,13 @@ export default function App() {
       {route === "/create-password" && <CreatePassword />}
       {route === "/complete-profile" && <CompleteProfile onSaved={() => go("/onboarding-next")} />}
       {route === "/onboarding-next" && <OnboardingNext onContinue={() => navigate(takeReturnTo())} />}
+      {!knownRoute && (
+        <main className="page-shell">
+          <h1>Page not found</h1>
+          <p>The page you requested couldn't be found.</p>
+          <button type="button" className="primary" onClick={() => go("/marketplace")}>Browse marketplace</button>
+        </main>
+      )}
       {!authRoute && <Footer go={go} route={route} />}
     </>
   )

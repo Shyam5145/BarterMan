@@ -41,6 +41,21 @@ export function AuthLoading() {
   )
 }
 
+export function AuthSessionError() {
+  const { authError, retrySession, signOut } = useAuth()
+  const [signOutError, setSignOutError] = useState("")
+  return (
+    <AuthCard labelledBy="session-error-heading">
+      <h1 id="session-error-heading">Couldn't load your account</h1>
+      <p role="alert">{signOutError || authError}</p>
+      <button className="auth-primary-button" type="button" onClick={retrySession}>Try again</button>
+      <button className="auth-secondary-button" type="button" onClick={() => {
+        void signOut().catch(() => setSignOutError("Couldn't sign out. Please try again."))
+      }}>Sign out</button>
+    </AuthCard>
+  )
+}
+
 export function SignIn({ go }: { go: GoTo }) {
   const { signInWithGoogle, signInWithEmail, authError, clearAuthError, allowedEmailDomains, isConfigured } = useAuth()
   const [email, setEmail] = useState("")
