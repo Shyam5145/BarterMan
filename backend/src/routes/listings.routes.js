@@ -19,6 +19,20 @@ const SORTS = {
   price_desc: { displayPrice: -1, createdAt: -1 },
 };
 
+// MongoDB sorts null before numbers, so exchange-only listings (no price) would lead
+// "low to high". Rank unpriced listings last in both directions instead.
+async function priceSorted(filter, order, skip, limit) {
+  const rows = await Listing.aggregate([
+    { $match: filter },
+    { $addFields: { unpriced: { $cond: [{ $gt: ['$displayPrice', 0] }, 0, 1] } } },
+    { $sort: { unpriced: 1, ...order } },
+    { $skip: skip },
+    { $limit: limit },
+    { $project: { unpriced: 0 } },
+  ]);
+  return Listing.populate(rows.map((row) => Listing.hydrate(row)), { path: 'seller', select: SELLER_PUBLIC_FIELDS });
+}
+
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const notFound = () => new ApiError(404, 'LISTING_NOT_FOUND', "This listing doesn't exist or is no longer available.");
@@ -89,12 +103,11 @@ listingsRouter.get(
       filter.$or = [{ title: pattern }, { description: pattern }, { category: pattern }];
     }
 
+    const skip = (page - 1) * limit;
     const [items, total] = await Promise.all([
-      Listing.find(filter)
-        .sort(SORTS[sort])
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .populate('seller', SELLER_PUBLIC_FIELDS),
+      sort === 'newest'
+        ? Listing.find(filter).sort(SORTS.newest).skip(skip).limit(limit).populate('seller', SELLER_PUBLIC_FIELDS)
+        : priceSorted(filter, SORTS[sort], skip, limit),
       Listing.countDocuments(filter),
     ]);
 

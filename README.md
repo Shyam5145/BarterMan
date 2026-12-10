@@ -94,7 +94,7 @@ Create an API key in [Google AI Studio](https://aistudio.google.com/apikey) for 
 | Backend variable | Default | Purpose |
 |---|---|---|
 | `GEMINI_API_KEY` | Empty | Enables the assistant. Keep this in `backend/.env`. |
-| `GEMINI_MODEL` | `gemini-3.1-flash-lite` | Gemini Developer API model. Check availability in the project. |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini Developer API model. Check availability in the project. |
 | `GEMINI_DAILY_LIMIT` | `100` | Maximum provider requests across the app per UTC day. |
 | `GEMINI_PER_USER_DAILY_LIMIT` | `20` | Maximum provider requests per seller and per requesting buyer per UTC day. |
 | `GEMINI_PER_USER_MINUTE_LIMIT` | `6` | Preview or reply attempts per user per minute, including rule-based replies. |

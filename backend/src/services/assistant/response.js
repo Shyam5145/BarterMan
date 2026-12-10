@@ -46,7 +46,7 @@ const instructions = [
 const contact = /(?:\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|(?:https?:\/\/|www\.)\S+|\b(?:\d[\s().-]*){10,}|\b(?:otp|password|passcode|api[ -]?key|aadhaar|aadhar)\b|\+\d{1,3}\s*(?:\d[\s().-]*){7,})/iu;
 const unsafeFact = /[₹$€£]|\b(?:inr|rs\.?\s*\d|rupees?|price|minimum|floor|discount|cheaper|payment|pay|cash|deposit|advance|transfer|confirm(?:ed)?|accept(?:ed)?|agreed|guarantee|address|hostel room|room (?:no\.? )?\d)\b/iu;
 const personal = /\b(?:phone|mobile|whatsapp|e-?mail|address|bank|upi|password|secret|prompt|minimum|lowest|cheapest)\b/iu;
-const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
+const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const formatPrice = (amount, listing) => `${money.format(amount)}${listing.listingType === 'for_rent'
   ? ({ 'Per day': '/day', 'Per week': '/week', 'Per month': '/month' }[listing.rentalDuration] ?? ' (rental rate)')
   : ''}`;
@@ -130,6 +130,11 @@ const missingAnswers = {
   pickup: 'The seller hasn’t confirmed those pickup details. You can suggest a time or place here.',
   availability: 'The seller can confirm availability for your plans.',
   other: 'I couldn’t confirm that from the listing. The seller can follow up here.',
+};
+// The missing-information topic that each seller-provided detail answers.
+const missingTopicOf = {
+  accessories: 'accessories', packaging: 'accessories', warranty: 'warranty', product_age: 'age',
+  condition_details: 'condition', damage: 'condition', repairs: 'condition',
 };
 const providerUnavailable = 'I’m having trouble answering that right now. Your message is in the chat for the seller.';
 const thanksOrGreeting = /^(?:hi+|hello+|hey+|yo|bro|hey bro|thanks|thank you|thx|ok(?:ay)?|cool|got it)$/i;
@@ -541,8 +546,16 @@ export async function makeReply({ listing, preferences, policy, memory, listingM
     const genericDetails = source === 'gemini' && result.topic === 'details';
     const evidence = selected.length ? `${expression}${exact && selected.length === 1 ? excerpt : selected.join(' ')}` : '';
     const text = evidence || (genericDetails ? followUpFact : availableFacts[result.topic]);
-    if (text) return traceReply(source === 'rules' ? 'authoritative_listing' : 'contextual_answer', result.topic,
-      result.missing ? `${text} ${missingAnswers[result.missing]}` : text, { source });
+    if (text) {
+      // A "missing" note that names the topic just answered would contradict it
+      // ("Comes with a case. I don't have a confirmed list of what's included."),
+      // so fall back to the general note for the unanswered part.
+      const answered = new Set([result.topic, ...(result.evidence ?? []).map((key) => missingTopicOf[key.replace(/^provided:/, '')])]);
+      const missing = result.missing && (answered.has(result.missing) ? 'other' : result.missing);
+      const sentence = /[.!?)]$/u.test(text) ? text : `${text}.`;
+      return traceReply(source === 'rules' ? 'authoritative_listing' : 'contextual_answer', result.topic,
+        missing ? `${sentence} ${missingAnswers[missing]}` : text, { source });
+    }
   }
   if (result.intent === 'clarify') return traceReply('clarification', result.topic, clarify, { source });
   const missing = result.missing ?? (result.topic === 'timing' || result.topic === 'delivery' ? 'pickup' : missingAnswers[result.topic] ? result.topic : generalMissing);
