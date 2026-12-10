@@ -28,6 +28,8 @@ export type ConversationListing = {
 export type Conversation = {
   id: string
   role: "buyer" | "seller"
+  assistantConsent?: boolean
+  assistantPaused?: boolean
   listing: ConversationListing
   otherUser: ChatUser
   lastMessage: { text: string; senderId: string; createdAt: string } | null
@@ -47,6 +49,8 @@ export type ChatMessage = {
   senderId: string
   text: string
   createdAt: string
+  assistant?: boolean
+  assistantEdited?: boolean
   /** Present on messages posted by an offer action. */
   offer?: { id: string; event: OfferEvent; amount: number; note: string }
 }

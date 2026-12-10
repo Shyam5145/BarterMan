@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { listingPreferences } from '../services/assistant/preferences.js';
 import {
   LISTING_CATEGORIES,
   LISTING_CONDITIONS,
@@ -42,6 +43,7 @@ export const listingInputSchema = z
     status: z.enum(['active', 'draft']).optional().default('draft'),
     images: z.array(imageRef).max(MAX_LISTING_PHOTOS, `You can add up to ${MAX_LISTING_PHOTOS} photos.`).optional().default([]),
     primaryIndex: z.number().int().min(0).optional().default(0),
+    assistant: listingPreferences.optional(),
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -54,7 +56,7 @@ export const listingInputSchema = z
     need(data.category !== '', 'category', 'Choose a category.');
     need(data.condition !== '', 'condition', 'Select the condition.');
     need(data.pickupLocation.length > 0, 'pickupLocation', 'Add a meetup preference.');
-    if (data.listingType === 'for_sale') need(data.price > 0, 'price', 'Enter a valid price in INR.');
+    if (data.listingType === 'for_sale') need(data.price > 0 || Boolean(data.exchangeFor), 'price', 'Enter a price in INR or describe what you want in exchange.');
     else need(data.rentalPrice > 0, 'rentalPrice', 'Add a rental rate.');
     need(data.images.length > 0, 'images', 'Add at least one image before publishing.');
   });

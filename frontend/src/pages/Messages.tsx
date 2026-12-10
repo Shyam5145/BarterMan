@@ -1,3 +1,4 @@
+import ChatAssistant from "../components/ChatAssistant"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { Avatar } from "../components/Avatar"
 import { OfferCard, OfferComposer } from "../components/OfferCards"
@@ -666,12 +667,14 @@ export default function Messages({ go, embedded = false }: { go: (route: Message
       const bubble = mobile ? (
         <div className={outgoing ? "mobile-message-row outgoing" : "mobile-message-row incoming"}>
           <div className={`mobile-message-bubble ${outgoing ? "outgoing" : "incoming"}${message.pending ? " is-pending" : ""}`}>
+            {message.assistant && <small className="chat-assistant-label">AI Seller Assistant{message.assistantEdited ? " · edited by seller" : ""}</small>}
             <span>{message.text}</span>
             <small>{time}</small>
           </div>
         </div>
       ) : (
         <div className={`${outgoing ? "bubble" : "offer-message"} chat-message${message.pending ? " is-pending" : ""}`}>
+          {message.assistant && <small className="chat-assistant-label">AI Seller Assistant{message.assistantEdited ? " · edited by seller" : ""}</small>}
           <span className="chat-message-text">{message.text}</span>
           <small className="chat-time">{time}</small>
         </div>
@@ -725,6 +728,7 @@ export default function Messages({ go, embedded = false }: { go: (route: Message
 
   const renderReply = (conversation: Conversation, mobile: boolean) => (
     <>
+      <ChatAssistant key={conversation.id} conversation={conversation} />
       {offerComposerFor === conversation.id && (
         <OfferComposer conversation={conversation} onOfferChange={setOffer} onClose={() => setOfferComposerFor(null)} />
       )}
@@ -972,7 +976,7 @@ export default function Messages({ go, embedded = false }: { go: (route: Message
         <button onClick={() => go("/marketplace")}>Campus Direct</button> /{" "}
         <strong>Offers &amp; Messages</strong>
         <span className="verified push">
-          ● Designated Campus Safe-Exchange Hub: Tresidder &amp; Old Union
+          ● Designated Campus Safe-Exchange Hub: BMSCE PJ Block
         </span>
       </div>
 

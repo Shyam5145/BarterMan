@@ -16,6 +16,7 @@ export type Offer = {
   counterAmount: number | null
   createdAt: string
   respondedAt: string | null
+  acceptedByAssistant?: boolean
   buyer: ChatUser
   listing: { id: string; title: string; imageUrl: string; status: ListingStatus | null; askingPrice: string }
 }

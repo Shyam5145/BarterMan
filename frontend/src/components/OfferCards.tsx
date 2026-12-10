@@ -128,7 +128,7 @@ export function OfferCard({ message, outgoing, conversation, latest, time, onOff
       <div className={`oc oc-${meta.tone}${muted ? " oc-muted" : ""}`}>
         <div className="oc-head">
           <span className="oc-icon" aria-hidden="true">{meta.icon}</span>
-          {outgoing ? meta.outgoing : meta.incoming}
+          {event === "accepted" && message.assistant ? "Accepted by AI Seller Assistant" : outgoing ? meta.outgoing : meta.incoming}
         </div>
         <div className="oc-body">
           <strong className="oc-amount">{formatInr(amount)}</strong>

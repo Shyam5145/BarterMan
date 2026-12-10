@@ -79,7 +79,7 @@ export default function SellerOrders({ listings, listingsState, busyListingId, o
         <section className="seller-panel orders-section">
           <div className="seller-panel-header">
             <h2>In progress</h2>
-            <small className="orders-hint">Offers you accepted. Mark them sold or rented after the handoff.</small>
+            <small className="orders-hint">Offers you accepted. Mark them sold or rented after the handoff; relisting is available afterward.</small>
           </div>
           <div className="orders-list">
             {inProgress.map((offer) => {
@@ -87,7 +87,7 @@ export default function SellerOrders({ listings, listingsState, busyListingId, o
               const busy = busyListingId === listing.id
               return (
                 <OrderRow key={offer.id} listing={listing} onOpen={() => viewListing(listing.id)}
-                  badge={<span className="so-status so-status-pending">Awaiting handoff</span>}
+                  badge={<span className="so-status so-status-accepted">Offer accepted</span>}
                   detail={<>Agreed <strong>{formatInr(offer.amount)}</strong> with</>}
                   buyer={offer}
                   date={`Accepted ${dateFormat.format(new Date(offer.respondedAt ?? offer.createdAt))}`}
@@ -161,7 +161,7 @@ function CompletedRow({ listing, deal, label, busy, onChangeStatus, openConversa
       date={`${label} ${dateFormat.format(new Date(listing.updatedAt))}`}
       actions={
         <>
-          <button type="button" className="secondary" disabled={busy} onClick={() => void onChangeStatus(listing.id, "active")}>Relist</button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => void onChangeStatus(listing.id, "active")}>Relist listing</button>
           {deal && <button type="button" className="so-chat" onClick={() => openConversation(deal.conversationId)}>Open chat →</button>}
         </>
       }

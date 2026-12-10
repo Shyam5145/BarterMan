@@ -2,6 +2,7 @@ import cors from 'cors';
 import express from 'express';
 import { env } from './config/env.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
+import { assistantRouter } from './routes/assistant.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { conversationsRouter } from './routes/conversations.routes.js';
 import { listingsRouter } from './routes/listings.routes.js';
@@ -27,6 +28,7 @@ app.get('/api/health', health); // kept for existing callers
 const v1 = express.Router();
 v1.get('/health', health);
 v1.use('/auth', authRouter);
+v1.use('/assistant', assistantRouter);
 v1.use('/users/me/wishlist', wishlistRouter);
 v1.use('/users', usersRouter);
 v1.use('/listings', listingsRouter);

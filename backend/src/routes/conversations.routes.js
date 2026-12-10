@@ -4,108 +4,24 @@ import { z } from 'zod';
 import { loadCurrentUser, requireAuth } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import { Conversation } from '../models/Conversation.js';
-import { Listing, SELLER_PUBLIC_FIELDS } from '../models/Listing.js';
+import { Listing } from '../models/Listing.js';
 import { MAX_MESSAGE_LENGTH, Message } from '../models/Message.js';
 import { emitToUser } from '../realtime/socket.js';
+import { queueAssistantReply } from '../services/assistant/chat.js';
+import { postMessage, findParticipantConversation, primaryImage, pushUnreadCount, serializeConversation, unreadTotal, withDetails } from '../services/chat.js';
 import { ApiError, asyncHandler } from '../utils/http.js';
 
 export const conversationsRouter = Router();
 
 conversationsRouter.use(requireAuth, loadCurrentUser);
 
-const LISTING_SUMMARY_FIELDS = 'title images status listingType price rentalPrice rentalDuration';
-/** Listings a buyer can start a new conversation about. */
 const MESSAGEABLE_STATUSES = ['active', 'pending'];
-const PREVIEW_LENGTH = 300;
-
-const notFound = () => new ApiError(404, 'CONVERSATION_NOT_FOUND', "This conversation doesn't exist.");
 
 function requireProfile(req, _res, next) {
   if (!req.user.profileCompletedAt) {
     return next(new ApiError(403, 'PROFILE_INCOMPLETE', 'Complete your profile before messaging other students.'));
   }
   return next();
-}
-
-const DETAILS = [
-  { path: 'buyer', select: SELLER_PUBLIC_FIELDS },
-  { path: 'seller', select: SELLER_PUBLIC_FIELDS },
-  { path: 'listing', select: LISTING_SUMMARY_FIELDS },
-];
-/** Works on a query or a document (a document's populate returns a promise). */
-const withDetails = (queryOrDocument) => queryOrDocument.populate(DETAILS);
-
-function publicUser(user) {
-  if (!user?._id) return { id: String(user ?? ''), name: 'Barterman student', avatarUrl: '', college: '', course: '', year: '' };
-  return {
-    id: String(user._id),
-    name: user.name || 'Barterman student',
-    avatarUrl: user.avatarUrl ?? '',
-    college: user.college ?? '',
-    course: user.course ?? '',
-    year: user.year ?? '',
-  };
-}
-
-function primaryImage(images = []) {
-  return (images.find((image) => image.isPrimary) ?? images[0])?.url ?? '';
-}
-
-/** A conversation as the given participant sees it (their unread count, the other person). */
-export function serializeConversation(conversation, viewerId) {
-  const role = conversation.roleOf(viewerId);
-  const other = role === 'buyer' ? conversation.seller : conversation.buyer;
-  const listing = conversation.listing?._id ? conversation.listing : null;
-  const { lastMessage } = conversation;
-  return {
-    id: String(conversation._id),
-    role,
-    listing: {
-      id: String(listing?._id ?? conversation.listing ?? ''),
-      title: listing?.title || conversation.listingTitle || 'Listing',
-      imageUrl: (listing && primaryImage(listing.images)) || conversation.listingImageUrl,
-      /** null when the listing has been deleted. */
-      status: listing?.status ?? null,
-      listingType: listing?.listingType ?? null,
-      price: listing?.price ?? null,
-      rentalPrice: listing?.rentalPrice ?? null,
-      rentalDuration: listing?.rentalDuration ?? null,
-    },
-    otherUser: publicUser(other),
-    lastMessage: lastMessage?.createdAt
-      ? { text: lastMessage.text, senderId: String(lastMessage.sender), createdAt: lastMessage.createdAt }
-      : null,
-    lastMessageAt: conversation.lastMessageAt,
-    unreadCount: role === 'seller' ? conversation.sellerUnread : conversation.buyerUnread,
-    /** When the other person last read the thread; drives "Seen" on outgoing messages. */
-    otherLastReadAt: role === 'seller' ? conversation.buyerLastReadAt : conversation.sellerLastReadAt,
-    createdAt: conversation.createdAt,
-  };
-}
-
-async function findParticipantConversation(id, user, { details = false } = {}) {
-  if (!mongoose.isValidObjectId(id)) throw notFound();
-  const query = Conversation.findOne({ _id: id, $or: [{ buyer: user._id }, { seller: user._id }] });
-  const conversation = await (details ? withDetails(query) : query);
-  if (!conversation) throw notFound();
-  return conversation;
-}
-
-export async function unreadTotal(userId) {
-  const [result] = await Conversation.aggregate([
-    { $match: { $or: [{ buyer: userId }, { seller: userId }] } },
-    {
-      $group: {
-        _id: null,
-        total: { $sum: { $cond: [{ $eq: ['$buyer', userId] }, '$buyerUnread', '$sellerUnread'] } },
-      },
-    },
-  ]);
-  return result?.total ?? 0;
-}
-
-async function pushUnreadCount(userId) {
-  emitToUser(userId, 'unread:count', { total: await unreadTotal(new mongoose.Types.ObjectId(String(userId))) });
 }
 
 // Total unread messages across the inbox (for the header badge).
@@ -226,48 +142,10 @@ conversationsRouter.post(
     const me = req.user._id;
     const existing = await findParticipantConversation(req.params.id, req.user);
     const result = await postMessage(existing, me, req.body.text, req.body.clientId);
-    res.status(201).json(result);
+    res.status(201).json(result.payload);
+    if (result.created && existing.roleOf(me) === 'buyer') queueAssistantReply(existing, result.saved);
   }),
 );
-
-/**
- * Saves a message in a conversation and pushes it live to both people. Also used by offers,
- * which post their own messages ("Offer: ₹800 …") into the chat.
- */
-/** `offer` ({ id, event, amount, note }) marks messages created by offer actions so they render as offer cards. */
-export async function postMessage(existing, senderId, text, clientId, offer) {
-  const role = existing.roleOf(senderId);
-  if (!role) throw notFound();
-  const otherRole = role === 'buyer' ? 'seller' : 'buyer';
-  const otherId = existing[otherRole]?._id ?? existing[otherRole];
-
-  const message = await Message.create({ conversation: existing._id, sender: senderId, text, ...(offer ? { offer } : {}) });
-  const now = message.createdAt;
-
-  // Sending counts as reading everything before it.
-  const conversation = await withDetails(
-    Conversation.findByIdAndUpdate(
-      existing._id,
-      {
-        $set: {
-          lastMessage: { text: message.text.slice(0, PREVIEW_LENGTH), sender: senderId, createdAt: now },
-          lastMessageAt: now,
-          [`${role}Unread`]: 0,
-          [`${role}LastReadAt`]: now,
-        },
-        $inc: { [`${otherRole}Unread`]: 1 },
-      },
-      { new: true },
-    ),
-  );
-
-  const payload = message.toJSON();
-  emitToUser(senderId, 'message:new', { conversation: serializeConversation(conversation, senderId), message: payload, clientId });
-  emitToUser(otherId, 'message:new', { conversation: serializeConversation(conversation, otherId), message: payload });
-  await Promise.all([pushUnreadCount(otherId), pushUnreadCount(senderId)]);
-
-  return { message: payload, conversation: serializeConversation(conversation, senderId) };
-}
 
 // Marks the thread read for the signed-in user and tells the other person (read receipt).
 conversationsRouter.post(

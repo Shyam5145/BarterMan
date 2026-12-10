@@ -12,6 +12,17 @@ const conversationSchema = new mongoose.Schema(
     seller: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     listingTitle: { type: String, default: '' },
     listingImageUrl: { type: String, default: '' },
+    lastMessageId: { type: mongoose.Schema.Types.ObjectId, ref: 'Message' },
+    assistantPaused: { type: Boolean, default: false },
+    assistantVersion: { type: Number, default: 0 },
+    assistantConsentAt: { type: Date, default: null },
+    learningDueAt: Date,
+    learningPending: Number,
+    learningLeaseUntil: Date,
+    learningLease: mongoose.Schema.Types.ObjectId,
+    learningRetryAt: Date,
+    learningFailures: Number,
+    learningAnalysedAt: Date,
     lastMessage: {
       text: { type: String, default: '' },
       sender: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
@@ -27,6 +38,8 @@ const conversationSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
+conversationSchema.index({ learningDueAt: 1 }, { sparse: true });
+conversationSchema.index({ learningPending: 1 }, { sparse: true });
 conversationSchema.index({ listing: 1, buyer: 1 }, { unique: true });
 conversationSchema.index({ buyer: 1, updatedAt: -1 });
 conversationSchema.index({ seller: 1, lastMessageAt: -1 });
