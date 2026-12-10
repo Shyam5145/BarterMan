@@ -715,8 +715,14 @@ const WISHLIST_FILTER_ID = "wishlist"
 
 function sortListings(items: Listing[], sort: ListingSort) {
   if (sort === "newest") return items
-  const price = (listing: Listing) => (listing.listingType === "for_rent" ? listing.rentalPrice : listing.price) ?? 0
-  return [...items].sort((left, right) => (sort === "price_asc" ? price(left) - price(right) : price(right) - price(left)))
+  // Exchange-only listings have no price: keep them after priced ones in both directions.
+  const price = (listing: Listing) => (listing.listingType === "for_rent" ? listing.rentalPrice : listing.price) || null
+  return [...items].sort((left, right) => {
+    const a = price(left)
+    const b = price(right)
+    if (a === null || b === null) return (a === null ? 1 : 0) - (b === null ? 1 : 0)
+    return sort === "price_asc" ? a - b : b - a
+  })
 }
 
 function Marketplace({ go }: { go: (route: Route) => void }) {

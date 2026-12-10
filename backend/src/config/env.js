@@ -33,7 +33,7 @@ export const env = {
   },
   gemini: {
     apiKey: process.env.GEMINI_API_KEY?.trim() || '',
-    model: process.env.GEMINI_MODEL?.trim() || 'gemini-3.1-flash-lite',
+    model: process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite',
     daily: positiveInt('GEMINI_DAILY_LIMIT', 100),
     perUser: positiveInt('GEMINI_PER_USER_DAILY_LIMIT', 20),
     perMinute: positiveInt('GEMINI_PER_USER_MINUTE_LIMIT', 6),
