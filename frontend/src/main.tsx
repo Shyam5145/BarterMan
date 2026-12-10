@@ -1,5 +1,6 @@
 import React from "react"
 import ReactDOM from "react-dom/client"
+import { Agentation } from "agentation"
 import App from "./App"
 import { ErrorBoundary } from "./components/ErrorBoundary"
 import { AuthProvider } from "./context/AuthContext"
@@ -15,6 +16,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
           <ErrorBoundary>
             <App />
           </ErrorBoundary>
+          {import.meta.env.DEV && <Agentation endpoint="http://localhost:4747" />}
         </WishlistProvider>
       </RealtimeProvider>
     </AuthProvider>

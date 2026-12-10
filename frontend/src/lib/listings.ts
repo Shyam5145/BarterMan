@@ -40,13 +40,15 @@ export type EditorPhoto = { publicId?: string; file?: File; isPrimary: boolean }
  * Creates (no id) or updates a listing. Photos are uploaded through the API to Cloudinary in
  * the same request; MongoDB stores only their URLs.
  */
-export async function saveListing({ id, input, photos }: { id?: string; input: ListingInput; photos: EditorPhoto[] }) {
+export async function saveListing({ id, input, photos, assistant }: {
+  id?: string; input: ListingInput; photos: EditorPhoto[]; assistant?: import("./assistant").ListingAssistantPreferences
+}) {
   const files: File[] = []
   const images = photos.map((photo) => (photo.file ? { newFileIndex: files.push(photo.file) - 1 } : { publicId: photo.publicId }))
   const primaryIndex = Math.max(0, photos.findIndex((photo) => photo.isPrimary))
 
   const body = new FormData()
-  body.append("data", JSON.stringify({ ...input, images, primaryIndex }))
+  body.append("data", JSON.stringify({ ...input, images, primaryIndex, assistant }))
   files.forEach((file) => body.append("photos", file, file.name))
 
   const path = id ? `/listings/${encodeURIComponent(id)}` : "/listings"

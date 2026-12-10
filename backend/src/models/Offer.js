@@ -20,6 +20,7 @@ const offerSchema = new mongoose.Schema(
     /** The seller's counter price, when status is 'countered'. */
     counterAmount: { type: Number, default: null },
     respondedAt: { type: Date, default: null },
+    acceptedByAssistant: { type: Boolean, default: false },
   },
   { timestamps: true },
 );
@@ -27,5 +28,6 @@ const offerSchema = new mongoose.Schema(
 offerSchema.index({ seller: 1, status: 1, createdAt: -1 });
 offerSchema.index({ conversation: 1, status: 1 });
 offerSchema.index({ buyer: 1, createdAt: -1 });
+offerSchema.index({ listing: 1, status: 1 });
 
 export const Offer = mongoose.model('Offer', offerSchema);

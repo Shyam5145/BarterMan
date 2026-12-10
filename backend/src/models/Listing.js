@@ -50,6 +50,7 @@ const listingSchema = new mongoose.Schema(
     pickupInstructions: { type: String, trim: true, maxlength: 1000, default: '' },
     images: { type: [imageSchema], default: [] },
     status: { type: String, enum: LISTING_STATUSES, default: 'draft' },
+    assistantAcceptedOffer: { type: mongoose.Schema.Types.ObjectId, ref: 'Offer', select: false },
     /** Sale price, or rental rate for rentals. Used for price sorting. */
     displayPrice: { type: Number, default: null },
     views: { type: Number, default: 0 },
@@ -75,6 +76,7 @@ listingSchema.set('toJSON', {
     ret.id = String(ret._id);
     delete ret._id;
     delete ret.displayPrice;
+    delete ret.assistantAcceptedOffer;
     if (ret.seller && !ret.seller.id) ret.seller = { id: String(ret.seller._id ?? ret.seller) };
     // Populated seller is a partial user; its profile-completion virtual would be misleading.
     if (ret.seller) delete ret.seller.isProfileComplete;

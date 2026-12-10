@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react"
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { useAuth } from "../context/AuthContext"
 import { useRealtime } from "../context/RealtimeContext"
 import { Avatar } from "../components/Avatar"
@@ -41,17 +41,25 @@ export default function SellerOffers({ openConversation, onPendingCount }: {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [actionError, setActionError] = useState("")
   const [counteringId, setCounteringId] = useState<string | null>(null)
+  const liveUpdates = useRef(new Map<string, Offer | null>())
 
   // All non-replaced offers are loaded once; the chips filter them here.
   useEffect(() => {
     let cancelled = false
+    liveUpdates.current.clear()
     setState("loading")
     fetchReceivedOffers("all")
       .then(({ items, pendingCount }) => {
         if (cancelled) return
-        setOffers(items)
+        const merged = new Map(items.map((offer) => [offer.id, offer]))
+        for (const [id, offer] of liveUpdates.current) {
+          if (offer) merged.set(id, offer)
+          else merged.delete(id)
+        }
+        setOffers([...merged.values()])
         setState("ready")
-        onPendingCount?.(pendingCount)
+        if (liveUpdates.current.size) setReloadKey((key) => key + 1)
+        else onPendingCount?.(pendingCount)
       })
       .catch((cause: unknown) => {
         if (cancelled) return
@@ -70,6 +78,7 @@ export default function SellerOffers({ openConversation, onPendingCount }: {
     const onOffer = ({ offer }: OfferUpdatedEvent) => {
       // The same event reaches buyers; only offers on this seller's listings belong here.
       if (offer.sellerId !== myId) return
+      liveUpdates.current.set(offer.id, offer.status === "replaced" ? null : offer)
       setOffers((current) => {
         const without = current.filter((item) => item.id !== offer.id)
         const next = offer.status === "replaced" ? without : [offer, ...without].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -183,7 +192,9 @@ export default function SellerOffers({ openConversation, onPendingCount }: {
                 {offer.status === "countered" && offer.counterAmount !== null && (
                   <p className="so-outcome">You countered with <strong>{formatInr(offer.counterAmount)}</strong>. Waiting for the buyer to reply in chat.</p>
                 )}
-                {offer.status === "accepted" && <p className="so-outcome">You accepted this offer. Arrange the pickup in chat, then mark the listing sold.</p>}
+                {offer.status === "accepted" && <p className="so-outcome">
+                  {offer.acceptedByAssistant ? "Your AI Seller Assistant accepted this offer." : "This offer was accepted."} Arrange pickup in chat.
+                </p>}
                 {offer.status === "rejected" && <p className="so-outcome">You declined this offer.</p>}
                 {offer.status === "withdrawn" && (
                   <p className="so-outcome">{offer.counterAmount !== null ? `The buyer declined your counteroffer of ${formatInr(offer.counterAmount)}.` : "The buyer withdrew this offer."}</p>

@@ -10,6 +10,10 @@ import { useRealtime } from "./context/RealtimeContext"
 import { Avatar } from "./components/Avatar"
 import { useIsMobile } from "./hooks/useIsMobile"
 import Messages from "./pages/Messages"
+import SellerAssistant from "./pages/SellerAssistant"
+import ListingAIConfiguration from "./components/ListingAIConfiguration"
+import AssistantLandingPreview from "./components/AssistantLandingPreview"
+import { emptyListingAssistant, fetchListingAssistant, type LearnedItem, type ListingAssistantPreferences } from "./lib/assistant"
 import Profile from "./pages/Profile"
 import { useWishlist } from "./context/WishlistContext"
 import { fetchWishlist, type SavedListing } from "./lib/wishlist"
@@ -316,7 +320,7 @@ const homepageFaqs = [
   { question: "How do I list a product for sale?", answer: "Use Sell an Item to prepare a listing. Publishing and marketplace actions are currently part of the prototype." },
   { question: "Can I rent or exchange products?", answer: "Rentals and exchanges are part of the planned campus marketplace experience; availability depends on each listing." },
   { question: "How does campus verification work?", answer: "Campus verification is a planned part of the student-focused experience and is not currently a complete live identity-verification service." },
-  { question: "How does the AI seller assistant work?", answer: "The assistant shown here is a product preview. AI responses and negotiation are not live yet." },
+  { question: "How does the AI seller assistant work?", answer: "Sellers can try replies in Seller Hub, choose a response mode and set private negotiation limits per listing. Buyers choose whether to allow AI replies in each chat." },
   { question: "How do I request my campus?", answer: "Open Request Your Campus and share your campus details. The current form is a prototype and does not yet send data to a live service." },
 ]
 
@@ -545,7 +549,7 @@ function PublicLanding({ go }: { go: (route: Route) => void }) {
 
       <section id="ai-assistant" className="landing-section landing-ai-section" aria-labelledby="ai-heading" data-scroll-section>
         <div className="landing-ai-copy" data-scroll-reveal>
-          <span className="eyebrow">Seller assistant · product preview</span>
+          <span className="eyebrow">Seller assistant</span>
           <h2 id="ai-heading">Your AI assistant. Your selling partner.</h2>
           <p>Let your personal AI agent help manage buyer conversations, answer common questions, and negotiate within your preferences — even when you’re busy.</p>
           <ul className="landing-ai-features">
@@ -553,15 +557,19 @@ function PublicLanding({ go }: { go: (route: Route) => void }) {
               <li data-scroll-reveal key={feature.title}><span aria-hidden="true">✓</span><div><strong>{feature.title}</strong><p>{feature.description}</p></div></li>
             ))}
           </ul>
-          <button className="forest-button" onClick={() => scrollToHomeSection("ai-assistant-preview", go, "/")}>Discover AI Selling</button>
-          <span className="landing-preview-note">Preview only — AI responses are not live yet.</span>
+          <button className="forest-button" onClick={() => {
+            const demo = document.getElementById("assistant-landing-demo")
+            demo?.scrollIntoView({ block: "center" })
+            demo?.querySelector("button")?.focus({ preventScroll: true })
+          }}>Try a sample reply</button>
         </div>
-        <div id="ai-assistant-preview" className="ai-chat-preview" data-scroll-reveal aria-label="Sample AI seller assistant conversation">
-          <div className="ai-chat-header"><span className="ai-status-dot" />Seller assistant <small>PRODUCT PREVIEW</small></div>
-          <div className="ai-chat-item"><img src="/assets/d07b8.png" alt="" loading="lazy" /><div><strong>Study chair</strong><span>Campus listing preview</span></div></div>
-          <div className="ai-chat-message buyer-message" data-scroll-reveal><small>BUYER · SAMPLE</small><p>Hi! Is the chair still available?</p></div>
-          <div className="ai-chat-message assistant-message" data-scroll-reveal><small>SELLER ASSISTANT · PREVIEW</small><p>It is available. Pickup can be arranged on campus this afternoon.</p></div>
-          <div className="ai-chat-footer">Example conversation · not connected to a live assistant</div>
+        <div className="ai-chat-preview" data-scroll-reveal>
+          <div className="ai-chat-header">
+            <span className="ai-status-dot" />
+            <span>Seller assistant</span>
+            <small>Product preview</small>
+          </div>
+          <AssistantLandingPreview onSignUp={() => go("/register")} onViewProduct={(id) => go(`/product/${encodeURIComponent(id)}`)} />
         </div>
       </section>
 
@@ -1763,10 +1771,11 @@ function toListingInput(form: ListingForm, status: ListingInput["status"]): List
   }
 }
 
-function Sell({ go, listingId, onSaved }: {
+function Sell({ go, listingId, onSaved, openAI }: {
   go: (route: Route) => void
   /** Edit an existing listing; omit to create a new one. */
   listingId?: string
+  openAI?: boolean
   onSaved?: (listing: Listing, mode: SaveMode) => void
 }) {
   const { user } = useAuth()
@@ -1779,9 +1788,50 @@ function Sell({ go, listingId, onSaved }: {
   const [notice, setNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null)
   const [loadState, setLoadState] = useState<"ready" | "loading" | "error">(listingId ? "loading" : "ready")
   const [loadError, setLoadError] = useState("")
+  const [ai, setAI] = useState<ListingAssistantPreferences | null>(listingId ? null : emptyListingAssistant)
+  const [aiDirty, setAIDirty] = useState(false)
+  const [aiLearned, setAILearned] = useState<LearnedItem[]>([])
+  const [aiError, setAIError] = useState("")
+  const [aiReload, setAIReload] = useState(0)
   const blobUrls = useRef(new Set<string>())
+  const previewColumn = useRef<HTMLElement>(null)
 
   const currentListingId = savedListing?.id ?? listingId
+  const { socket } = useRealtime()
+
+  useEffect(() => {
+    const column = previewColumn.current
+    if (!column) return
+    // A tall preview moves with the page until its bottom is visible.
+    const updateHeight = () => {
+      column.style.setProperty("--listing-preview-height", `${column.getBoundingClientRect().height}px`)
+    }
+    updateHeight()
+    const observer = new ResizeObserver(updateHeight)
+    observer.observe(column)
+    return () => observer.disconnect()
+  }, [loadState])
+
+  useEffect(() => {
+    if (!currentListingId || loadState !== "ready") return
+    let cancelled = false
+    fetchListingAssistant(currentListingId).then(({ preferences, learned }) => {
+      if (cancelled) return
+      setAI((current) => aiDirty && current ? current : preferences)
+      setAILearned(learned)
+      setAIError("")
+    }).catch((error: Error) => { if (!cancelled) setAIError(error.message) })
+    return () => { cancelled = true }
+  }, [currentListingId, loadState, aiReload])
+
+  useEffect(() => {
+    if (!currentListingId || !socket) return
+    let cancelled = false
+    const refresh = () => void fetchListingAssistant(currentListingId)
+      .then(({ learned }) => { if (!cancelled) setAILearned(learned) }).catch(() => {})
+    socket.on("assistant:changed", refresh)
+    return () => { cancelled = true; socket.off("assistant:changed", refresh) }
+  }, [currentListingId, socket])
 
   useEffect(() => {
     if (!listingId) return
@@ -1886,7 +1936,7 @@ function Sell({ go, listingId, onSaved }: {
 
     const price = Number(form.price)
     const rentalPrice = Number(form.rentalPrice)
-    if (form.listingType === "for_sale" && (!form.price || !(price > 0))) nextErrors.price = "Enter a valid price in INR."
+    if (form.listingType === "for_sale" && !(price > 0) && (form.price || !form.exchangeFor.trim())) nextErrors.price = "Enter a price in INR or describe what you want in exchange."
     if (form.listingType === "for_rent" && form.price && !(price > 0)) nextErrors.price = "Enter a valid price in INR, or leave it empty."
     if (!form.category) nextErrors.category = "Choose a category."
     if (!form.condition) nextErrors.condition = "Select the condition."
@@ -1911,14 +1961,22 @@ function Sell({ go, listingId, onSaved }: {
 
     setSaving(mode)
     try {
+      const rental = form.listingType === "for_rent"
       const listing = await saveListing({
         id: currentListingId,
         input: toListingInput(form, mode === "publish" ? "active" : "draft"),
         photos: photos.map((photo) => ({ file: photo.file, publicId: photo.publicId, isPrimary: photo.isPrimary })),
+        assistant: aiDirty && ai ? { ...ai, ...(rental || (!Number(form.price) && form.exchangeFor.trim()) ? { autoAccept: false, autoAcceptThreshold: null } : {}),
+          ...(rental ? { minPrice: Number(form.price) > 0 ? ai.minPrice : null } : { minRentalPrice: null, ...(!Number(form.price) && { minPrice: null }) }),
+          knowledge: { ...ai.knowledge, custom: ai.knowledge.custom.filter(({ key, value }) => key.trim() || value.trim()) } } : undefined,
       })
       photos.forEach((photo) => releasePreview(photo.url))
       setSavedListing(listing)
       setPhotos(photosFromListing(listing))
+      if (aiDirty) {
+        setAIDirty(false)
+        setAIReload((n) => n + 1)
+      }
       setNotice({
         kind: "success",
         text: mode === "publish" ? "Listing published. Students on your campus can now see it." : "Draft saved. Only you can see it until you publish.",
@@ -2196,6 +2254,11 @@ function Sell({ go, listingId, onSaved }: {
                   </div>
                 </div>
               </section>
+              <ListingAIConfiguration id={currentListingId} value={ai} learned={aiLearned} onLearned={setAILearned}
+                onChange={(next) => { setAI(next); setAIDirty(true) }} dirty={aiDirty} busy={busy}
+                rental={isRent} exchangeOnly={!isRent && !Number(form.price) && Boolean(form.exchangeFor.trim())}
+                price={Number(isRent ? form.rentalPrice : form.price)} loadError={aiError}
+                retry={() => { setAIError(""); setAIReload((n) => n + 1) }} defaultOpen={openAI} />
             </form>
           </div>
 
@@ -2217,7 +2280,7 @@ function Sell({ go, listingId, onSaved }: {
           </div>
         </aside>
 
-        <aside className="listing-preview-column">
+        <aside className="listing-preview-column" ref={previewColumn}>
           <div className="listing-preview-wrap">
             <div className="preview-panel-header">
               <span>Preview</span>
@@ -2323,8 +2386,9 @@ function SellerHub({ go, navigate }: { go: (route: Route) => void; navigate: (hr
   const isMobile = useIsMobile()
   const { user } = useAuth()
   const sellerName = user?.name ?? "Seller"
-  const [activeTab, setActiveTab] = useState<SellerHubTab>("Overview")
+  const [activeTab, setActiveTab] = useState<SellerHubTab>(() => new URLSearchParams(window.location.search).get("tab") === "assistant" ? "AI Seller Assistant" : "Overview")
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [openListingAI, setOpenListingAI] = useState(false)
   const [listings, setListings] = useState<Listing[]>([])
   const [listingsState, setListingsState] = useState<"loading" | "ready" | "error">("loading")
   const [listingsError, setListingsError] = useState("")
@@ -2335,11 +2399,7 @@ function SellerHub({ go, navigate }: { go: (route: Route) => void; navigate: (hr
   // The Create Listing tab edits this listing, or creates a new one when null.
   const [editingListingId, setEditingListingId] = useState<string | null>(null)
   const [editorKey, setEditorKey] = useState(0)
-  const [assistantEnabled, setAssistantEnabled] = useState(true)
-  const [minAcceptablePrice, setMinAcceptablePrice] = useState("12000")
-  const [negotiationLimit, setNegotiationLimit] = useState("15%")
-  const [availability, setAvailability] = useState("Available after 5pm on weekdays")
-  const [preferredResponses, setPreferredResponses] = useState("Keep answers short, confirm the condition, and mention pickup timing clearly.")
+
 
   useEffect(() => {
     if (typeof document === "undefined") return
@@ -2380,8 +2440,9 @@ function SellerHub({ go, navigate }: { go: (route: Route) => void; navigate: (hr
     return () => { cancelled = true }
   }, [reloadListings])
 
-  const openEditor = (listingId: string | null) => {
+  const openEditor = (listingId: string | null, openAI = false) => {
     setEditingListingId(listingId)
+    setOpenListingAI(openAI)
     setEditorKey((key) => key + 1)
     setActiveTab("Create Listing")
     setMobileMenuOpen(false)
@@ -2526,7 +2587,7 @@ function SellerHub({ go, navigate }: { go: (route: Route) => void; navigate: (hr
                     </span>
                   </div>
                   <div>
-                    <span className="seller-status-badge">{statusLabel(listing.status)}</span>
+                    <span className="seller-status-badge">{listing.status === "pending" ? "Offer accepted" : statusLabel(listing.status)}</span>
                     <small>{new Date(listing.updatedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</small>
                   </div>
                 </button>
@@ -2544,17 +2605,7 @@ function SellerHub({ go, navigate }: { go: (route: Route) => void; navigate: (hr
             <h2>AI seller helper</h2>
             <button className="ghost-button" onClick={() => setActiveTab("AI Seller Assistant")}>Configure</button>
           </div>
-          <div className="seller-assistant-preview">
-            <p><strong>Assistant status:</strong> {assistantEnabled ? "Enabled" : "Disabled"}</p>
-            <div className="assistant-preview-box">
-              <small>Buyer</small>
-              <p>Is the chair still available today?</p>
-            </div>
-            <div className="assistant-preview-box assistant-reply">
-              <small>AI reply preview</small>
-              <p>It is available this evening. Pickup can be arranged near the library after 5pm.</p>
-            </div>
-          </div>
+          <p>Set how the assistant replies, manage listing rules, and test a reply.</p>
         </section>
       </div>
     </div>
@@ -2607,17 +2658,17 @@ function SellerHub({ go, navigate }: { go: (route: Route) => void; navigate: (hr
           filteredListings.map((listing) => {
             const busy = busyListingId === listing.id
             const cover = primaryImageUrl(listing)
-            const canRelist = Boolean(listing.publishedAt) && listing.status !== "active" && listing.status !== "draft"
+            const canRelist = Boolean(listing.publishedAt) && listing.status !== "active" && listing.status !== "draft" && listing.status !== "pending"
             const isRental = listing.listingType === "for_rent"
             // Rentals can be marked rented; sales (or rentals that also have a buy price) can be marked sold.
             const canMarkSold = listing.status === "active" && (!isRental || Boolean(listing.price))
             const canMarkRented = listing.status === "active" && isRental
-            const canArchive = listing.status !== "archived" && listing.status !== "draft"
+            const canArchive = listing.status !== "archived" && listing.status !== "draft" && listing.status !== "pending"
             return (
               <article key={listing.id} className="sh-card">
                 <div className="sh-card-image">
                   {cover ? <img src={cover} alt="" loading="lazy" /> : <div className="sh-card-noimage">No photo</div>}
-                  <span className={`sh-status sh-status-${listing.status}`}>{statusLabel(listing.status)}</span>
+                  <span className={`sh-status sh-status-${listing.status}`}>{listing.status === "pending" ? "Offer accepted" : statusLabel(listing.status)}</span>
                 </div>
                 <div className="sh-card-body">
                   <div className="sh-card-meta">
@@ -2639,8 +2690,9 @@ function SellerHub({ go, navigate }: { go: (route: Route) => void; navigate: (hr
                 <div className="sh-card-status-actions">
                   {canMarkSold && <button type="button" disabled={busy} onClick={() => void changeListingStatus(listing.id, "sold")}>Mark sold</button>}
                   {canMarkRented && <button type="button" disabled={busy} onClick={() => void changeListingStatus(listing.id, "rented")}>Mark rented</button>}
-                  {canRelist && <button type="button" disabled={busy} onClick={() => void changeListingStatus(listing.id, "active")}>Relist</button>}
+                  {canRelist && <button type="button" disabled={busy} onClick={() => void changeListingStatus(listing.id, "active")}>Relist listing</button>}
                   {canArchive && <button type="button" disabled={busy} onClick={() => void changeListingStatus(listing.id, "archived")}>Archive</button>}
+                  <button type="button" disabled={busy} onClick={() => openEditor(listing.id, true)}>AI Configuration</button>
                   <button type="button" className="sh-danger" disabled={busy} onClick={() => void removeListing(listing)}>Delete</button>
                 </div>
               </article>
@@ -2680,66 +2732,6 @@ function SellerHub({ go, navigate }: { go: (route: Route) => void; navigate: (hr
   )
 
   const renderSavedMessages = () => <Messages go={go} embedded />
-
-  const renderAssistant = () => (
-    <div className="seller-dashboard-section">
-      <div className="seller-section-header">
-        <div>
-          <span className="eyebrow">Automation</span>
-          <h1>AI Seller Assistant</h1>
-        </div>
-      </div>
-
-      <div className="seller-two-column-layout">
-        <section className="seller-panel">
-          <div className="seller-panel-header">
-            <h2>Assistant settings</h2>
-          </div>
-          <div className="seller-form-grid">
-            <label>
-              <span>Enable assistant</span>
-              <button type="button" className={`toggle-switch ${assistantEnabled ? "enabled" : ""}`} onClick={() => setAssistantEnabled((current) => !current)}>
-                <span />
-              </button>
-            </label>
-            <label>
-              <span>Preferred responses</span>
-              <textarea value={preferredResponses} onChange={(event) => setPreferredResponses(event.target.value)} />
-            </label>
-            <label>
-              <span>Minimum acceptable selling price</span>
-              <input value={minAcceptablePrice} onChange={(event) => setMinAcceptablePrice(event.target.value)} />
-            </label>
-            <label>
-              <span>Negotiation limit</span>
-              <input value={negotiationLimit} onChange={(event) => setNegotiationLimit(event.target.value)} />
-            </label>
-            <label>
-              <span>Availability</span>
-              <input value={availability} onChange={(event) => setAvailability(event.target.value)} />
-            </label>
-          </div>
-        </section>
-
-        <section className="seller-panel">
-          <div className="seller-panel-header">
-            <h2>AI preview</h2>
-          </div>
-          <div className="seller-assistant-preview">
-            <div className="assistant-preview-box">
-              <small>Buyer</small>
-              <p>Would you take ₹12,500 for the headphones?</p>
-            </div>
-            <div className="assistant-preview-box assistant-reply">
-              <small>AI generated reply</small>
-              <p>Thanks for the offer. I can accept from ₹13,200 and am available for pickup near the library after 5pm.</p>
-            </div>
-            <p className="seller-rule-note">AI will never negotiate below your configured minimum acceptable selling price or outside your allowed availability.</p>
-          </div>
-        </section>
-      </div>
-    </div>
-  )
 
   const renderEarnings = () => (
     <div className="seller-dashboard-section">
@@ -2793,11 +2785,11 @@ function SellerHub({ go, navigate }: { go: (route: Route) => void; navigate: (hr
   const contentMap: Record<SellerHubTab, ReactElement | null> = {
     Overview: renderOverview(),
     "My Listings": renderListings(),
-    "Create Listing": <Sell key={editorKey} go={go} listingId={editingListingId ?? undefined} onSaved={handleListingSaved} />,
+    "Create Listing": <Sell key={editorKey} go={go} listingId={editingListingId ?? undefined} onSaved={handleListingSaved} openAI={openListingAI} />,
     "Offers & Negotiations": renderOffers(),
     "Orders & Rentals": renderOrders(),
     Messages: renderSavedMessages(),
-    "AI Seller Assistant": renderAssistant(),
+    "AI Seller Assistant": <SellerAssistant initialListingId="" listings={listings} listingsState={listingsState} listingsError={listingsError} onOpenListingAI={(id) => openEditor(id, true)} />,
     "Earnings & Activity": renderEarnings(),
     Settings: renderSettings(),
   }

@@ -8,6 +8,8 @@ import { SavedListing } from '../models/SavedListing.js';
 import { destroyImages, uploadListingImages } from '../services/images.js';
 import { ApiError, asyncHandler } from '../utils/http.js';
 import { listingInputSchema, listingQuerySchema, listingStatusSchema } from '../validators/listing.js';
+import { ListingAssistant } from '../models/SellerAssistant.js';
+import { persistListingPreferences, validateListingMinimum } from '../services/assistant/listingConfiguration.js';
 
 export const listingsRouter = Router();
 
@@ -28,7 +30,7 @@ function serialize(listing, viewer) {
 
 async function findOwnedListing(id, user) {
   if (!mongoose.isValidObjectId(id)) throw notFound();
-  const listing = await Listing.findOne({ _id: id, seller: user._id });
+  const listing = await Listing.findOne({ _id: id, seller: user._id }).select('+assistantAcceptedOffer');
   if (!listing) throw notFound();
   return listing;
 }
@@ -127,7 +129,8 @@ listingsRouter.post(
   listingForm,
   validateBody(listingInputSchema),
   asyncHandler(async (req, res) => {
-    const { images: refs, primaryIndex, ...fields } = req.body;
+    const { images: refs, primaryIndex, assistant, ...fields } = req.body;
+    if (assistant) validateListingMinimum(fields, assistant);
     const { images, uploadedIds } = await resolveImages({
       refs,
       primaryIndex,
@@ -137,7 +140,13 @@ listingsRouter.post(
     });
 
     try {
-      const listing = await Listing.create({ ...fields, images, seller: req.user._id, campus: req.user.college });
+      const listing = new Listing({ ...fields, images, seller: req.user._id, campus: req.user.college });
+      if (assistant) {
+        await mongoose.connection.transaction(async (session) => {
+          await listing.save({ session });
+          await persistListingPreferences(listing, req.user._id, assistant, session);
+        });
+      } else await listing.save();
       await listing.populate('seller', SELLER_PUBLIC_FIELDS);
       res.status(201).json({ listing: serialize(listing, req.user) });
     } catch (error) {
@@ -157,7 +166,8 @@ listingsRouter.put(
   validateBody(listingInputSchema),
   asyncHandler(async (req, res) => {
     const listing = await findOwnedListing(req.params.id, req.user);
-    const { images: refs, primaryIndex, ...fields } = req.body;
+    const { images: refs, primaryIndex, assistant, ...fields } = req.body;
+    if (assistant) validateListingMinimum(fields, assistant);
     const { images, uploadedIds, removedIds } = await resolveImages({
       refs,
       primaryIndex,
@@ -167,15 +177,25 @@ listingsRouter.put(
     });
 
     try {
-      listing.set({ ...fields, images, campus: req.user.college });
-      await listing.save();
+      await mongoose.connection.transaction(async (session) => {
+        const current = await Listing.findOneAndUpdate({ _id: listing._id, seller: req.user._id },
+          { $inc: { __v: 1 } }, { session, new: true, timestamps: false }).select('+assistantAcceptedOffer');
+        if (!current) throw notFound();
+        current.set({ ...fields, ...(current.assistantAcceptedOffer && { status: current.status }), images, campus: req.user.college });
+        if (!assistant) {
+          const config = await ListingAssistant.findOne({ _id: current._id, seller: req.user._id }).session(session).lean();
+          if (config) validateListingMinimum(current, config.preferences, { requireMinimum: false });
+        }
+        await current.save({ session });
+        if (assistant) await persistListingPreferences(current, req.user._id, assistant, session);
+      });
     } catch (error) {
       await destroyImages(uploadedIds);
       throw error;
     }
     await destroyImages(removedIds);
-    await listing.populate('seller', SELLER_PUBLIC_FIELDS);
-    res.json({ listing: serialize(listing, req.user) });
+    const saved = await Listing.findById(listing._id).populate('seller', SELLER_PUBLIC_FIELDS);
+    res.json({ listing: serialize(saved, req.user) });
   }),
 );
 
@@ -190,10 +210,17 @@ listingsRouter.patch(
     if (req.body.status === 'active' && !listing.publishedAt) {
       throw new ApiError(400, 'NOT_PUBLISHED', 'Open the listing and publish it to make it active.');
     }
-    listing.status = req.body.status;
-    await listing.save();
-    await listing.populate('seller', SELLER_PUBLIC_FIELDS);
-    res.json({ listing: serialize(listing, req.user) });
+    const completed = ['sold', 'rented'].includes(req.body.status);
+    const updated = await Listing.findOneAndUpdate({
+      _id: listing._id, seller: req.user._id, ...(!completed && { assistantAcceptedOffer: null }),
+    }, {
+      $set: { status: req.body.status },
+      ...(completed && { $unset: { assistantAcceptedOffer: '' } }),
+    }, { new: true }).populate('seller', SELLER_PUBLIC_FIELDS);
+    if (!updated) {
+      throw new ApiError(409, 'LISTING_RESERVED', 'This listing has an accepted offer.');
+    }
+    res.json({ listing: serialize(updated, req.user) });
   }),
 );
 
@@ -204,6 +231,7 @@ listingsRouter.delete(
   asyncHandler(async (req, res) => {
     const listing = await findOwnedListing(req.params.id, req.user);
     await listing.deleteOne();
+    await ListingAssistant.deleteOne({ _id: listing._id, seller: req.user._id });
     await SavedListing.deleteMany({ listing: listing._id });
     await destroyImages(listing.images.map((image) => image.publicId));
     res.status(204).end();

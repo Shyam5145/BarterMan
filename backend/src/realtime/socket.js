@@ -27,6 +27,12 @@ export function emitToUser(userId, event, payload) {
   io?.to(userRoom(String(userId))).emit(event, payload);
 }
 
+export async function isUserOnline(userId) {
+  if (!io) return true;
+  const sockets = await io.in(userRoom(String(userId))).allSockets();
+  return sockets.size > 0;
+}
+
 export function initSocketServer(httpServer) {
   io = new Server(httpServer, {
     cors: { origin: env.clientUrls },

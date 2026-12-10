@@ -8,7 +8,10 @@ import { Listing, SELLER_PUBLIC_FIELDS } from '../models/Listing.js';
 import { MAX_OFFER_AMOUNT, Offer } from '../models/Offer.js';
 import { emitToUser } from '../realtime/socket.js';
 import { ApiError, asyncHandler } from '../utils/http.js';
-import { postMessage } from './conversations.routes.js';
+import { queueAssistantReply } from '../services/assistant/chat.js';
+import { learnFromOffer } from '../services/assistant/memory.js';
+import { publishMessage, saveMessage } from '../services/chat.js';
+import { autoAcceptFormalOffer } from '../services/assistant/offerAcceptance.js';
 
 /**
  * Price offers. Every offer and every reply is also posted as a message in the chat, and both
@@ -19,7 +22,7 @@ export const offersRouter = Router();
 offersRouter.use(requireAuth, loadCurrentUser);
 
 const OFFERABLE_STATUSES = ['active', 'pending'];
-const LISTING_FIELDS = 'title images status listingType price rentalPrice rentalDuration';
+const LISTING_FIELDS = 'title images status listingType price rentalPrice rentalDuration exchangeFor';
 const RENTAL_SUFFIX = { 'Per day': '/day', 'Per week': '/week', 'Per month': '/month', Flexible: '' };
 const DETAILS = [{ path: 'buyer', select: SELLER_PUBLIC_FIELDS }, { path: 'listing', select: LISTING_FIELDS }];
 
@@ -58,6 +61,7 @@ function serializeOffer(offer) {
     counterAmount: offer.counterAmount,
     createdAt: offer.createdAt,
     respondedAt: offer.respondedAt,
+    acceptedByAssistant: offer.acceptedByAssistant === true,
     buyer: publicUser(offer.buyer),
     listing: {
       id: String(listing?._id ?? offer.listing ?? ''),
@@ -71,6 +75,7 @@ function serializeOffer(offer) {
 
 /** Sends the offer's current state to the buyer and the seller (every open tab). */
 async function broadcast(offer) {
+  offer.$session(null);
   if (!offer.populated?.('buyer')) await offer.populate(DETAILS);
   const payload = { offer: serializeOffer(offer) };
   emitToUser(offer.seller, 'offer:updated', payload);
@@ -102,24 +107,28 @@ offersRouter.post(
     }
     const { conversationId, amount, note } = req.body;
     if (!mongoose.isValidObjectId(conversationId)) throw new ApiError(404, 'CONVERSATION_NOT_FOUND', "This conversation doesn't exist.");
-    const conversation = await Conversation.findOne({ _id: conversationId, buyer: req.user._id });
+    const result = await mongoose.connection.transaction(async (session) => {
+    const conversation = await Conversation.findOne({ _id: conversationId, buyer: req.user._id }).session(session);
     if (!conversation) {
       throw new ApiError(404, 'CONVERSATION_NOT_FOUND', 'Only the buyer in this conversation can make an offer.');
     }
-    const listing = await Listing.findById(conversation.listing).select(LISTING_FIELDS);
-    if (!listing || !OFFERABLE_STATUSES.includes(listing.status)) {
+    const listing = await Listing.findOneAndUpdate({ _id: conversation.listing, seller: conversation.seller },
+      { $inc: { __v: 1 } }, { session, new: true, timestamps: false }).select(`${LISTING_FIELDS} seller +assistantAcceptedOffer`);
+    if (!listing || listing.assistantAcceptedOffer || !OFFERABLE_STATUSES.includes(listing.status)) {
       throw new ApiError(409, 'LISTING_UNAVAILABLE', 'This listing is no longer available for offers.');
+    }
+    if (listing.listingType === 'for_sale' && !listing.price && listing.exchangeFor) {
+      throw new ApiError(409, 'EXCHANGE_ONLY', 'This listing is for exchange. Send your proposal in chat.');
     }
 
     // A new offer replaces the buyer's earlier one that is still open (pending or countered).
-    const open = await Offer.find({ conversation: conversation._id, status: { $in: ['pending', 'countered'] } });
+    const open = await Offer.find({ conversation: conversation._id, status: { $in: ['pending', 'countered'] } }).session(session);
     for (const previous of open) {
       previous.status = 'replaced';
-      await previous.save();
-      await broadcast(previous);
+      await previous.save({ session });
     }
 
-    const offer = await Offer.create({
+    const offer = new Offer({
       listing: listing._id,
       conversation: conversation._id,
       buyer: req.user._id,
@@ -127,12 +136,20 @@ offersRouter.post(
       amount,
       note,
     });
+    await offer.save({ session });
 
     // Short chat text ("Offered ₹500 …"); the offer card in the chat shows the details.
     const text = `Offered ${formatInr(amount)} for "${listing.title}"${note ? `\n${note}` : ''}`;
-    await postMessage(conversation, req.user._id, text, undefined, { id: offer._id, event: 'offer', amount, note });
+    const posted = await saveMessage(conversation, req.user._id, text, { offer: { id: offer._id, event: 'offer', amount, note }, session });
+    const automatic = await autoAcceptFormalOffer({ listing, conversation: posted.conversation, offer, trigger: posted.saved, session });
+    return { offer: automatic ? await Offer.findById(offer._id).session(session) : offer, conversation, open, posted, automatic };
+    });
 
-    res.status(201).json({ offer: await broadcast(offer) });
+    for (const previous of result.open) await broadcast(previous);
+    await publishMessage(result.posted);
+    if (result.automatic) await publishMessage(result.automatic);
+    res.status(201).json({ offer: await broadcast(result.offer) });
+    if (!result.automatic) queueAssistantReply(result.conversation, result.posted.saved);
   }),
 );
 
@@ -191,13 +208,18 @@ offersRouter.patch(
   asyncHandler(async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.id)) throw notFound();
     const me = req.user._id;
-    const offer = await Offer.findOne({ _id: req.params.id, $or: [{ seller: me }, { buyer: me }] });
+    const result = await mongoose.connection.transaction(async (session) => {
+    const offer = await Offer.findOne({ _id: req.params.id, $or: [{ seller: me }, { buyer: me }] }).session(session);
     if (!offer) throw notFound();
     const isSeller = offer.seller.equals(me);
     const { action, amount } = req.body;
     const closed = () => new ApiError(409, 'OFFER_CLOSED', 'This offer has already been answered or replaced by a newer one.');
 
-    const listing = await Listing.findById(offer.listing).select(LISTING_FIELDS);
+    const listing = await Listing.findOneAndUpdate({ _id: offer.listing, seller: offer.seller },
+      { $inc: { __v: 1 } }, { session, new: true, timestamps: false }).select(`${LISTING_FIELDS} +assistantAcceptedOffer`);
+    if (action === 'accept' && listing?.assistantAcceptedOffer) {
+      throw new ApiError(409, 'LISTING_UNAVAILABLE', 'An offer has already been accepted for this listing.');
+    }
     const title = listing?.title ?? 'this listing';
     let text;
     let event;
@@ -206,6 +228,9 @@ offersRouter.patch(
     if (isSeller) {
       if (offer.status !== 'pending') throw closed();
       if (action === 'accept') {
+        if (!listing || !OFFERABLE_STATUSES.includes(listing.status)) {
+          throw new ApiError(409, 'LISTING_UNAVAILABLE', 'This listing is no longer available.');
+        }
         offer.status = 'accepted';
         event = 'accepted';
         text = `Accepted the offer of ${formatInr(offer.amount)} for "${title}". Let's arrange the pickup.`;
@@ -249,11 +274,23 @@ offersRouter.patch(
     }
 
     offer.respondedAt = new Date();
-    await offer.save();
+    await offer.save({ session });
 
-    const conversation = await Conversation.findById(offer.conversation);
-    if (conversation) await postMessage(conversation, me, text, undefined, { id: offer._id, event, amount: eventAmount });
+    if (offer.status === 'accepted' && listing) {
+      listing.status = 'pending';
+      listing.assistantAcceptedOffer = offer._id;
+      await listing.save({ session });
+    }
 
-    res.json({ offer: await broadcast(offer) });
+    const conversation = await Conversation.findById(offer.conversation).session(session);
+    const posted = conversation && await saveMessage(conversation, me, text, { offer: { id: offer._id, event, amount: eventAmount }, session });
+    return { offer, listing, posted, isSeller, action };
+    });
+
+    if (result.posted) await publishMessage(result.posted);
+    res.json({ offer: await broadcast(result.offer) });
+    if (result.isSeller && ['accept', 'reject', 'counter'].includes(result.action)) {
+      learnFromOffer(result.offer, result.listing, result.action, result.posted?.saved).catch(() => console.error('Assistant offer learning failed.'));
+    }
   }),
 );
