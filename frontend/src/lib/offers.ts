@@ -51,3 +51,23 @@ export async function fetchConversationOffer(conversationId: string) {
 
 /** Socket event sent to the buyer and seller whenever an offer changes. */
 export type OfferUpdatedEvent = { offer: Offer }
+
+export type OfferReceipt = {
+  id: string
+  conversationId: string
+  product: string
+  sellerName: string
+  buyerName: string
+  listingPrice: number | null
+  acceptedPrice: number
+  acceptedAt: string
+}
+
+export async function fetchNextOfferReceipt() {
+  const { receipt } = await apiRequest<{ receipt: OfferReceipt | null }>("/offers/receipts/next")
+  return receipt
+}
+
+export function updateOfferReceipt(id: string, action: "view" | "dismiss") {
+  return apiRequest<{ ok: true }>(`/offers/${encodeURIComponent(id)}/receipt`, { method: "PATCH", body: { action } })
+}
