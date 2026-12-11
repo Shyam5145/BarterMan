@@ -3,6 +3,7 @@ import { Offer } from '../../models/Offer.js';
 import { ListingAssistant, SellerAssistant } from '../../models/SellerAssistant.js';
 import { isUserOnline } from '../../realtime/socket.js';
 import { saveMessage } from '../chat.js';
+import { offerAcceptanceFields } from '../offerReceipts.js';
 
 export function eligibleAutomaticOffer({ listing, policy, seller, conversation, offer, trigger, online }) {
   const threshold = policy?.autoAcceptThreshold ?? policy?.minPrice;
@@ -35,7 +36,7 @@ export async function autoAcceptFormalOffer({ listing, conversation, offer, trig
   await ListingAssistant.updateOne(scope, { $inc: { __v: 1 } }, { session, timestamps: false });
   await SellerAssistant.updateOne({ _id: seller._id }, { $inc: { __v: 1 } }, { session, timestamps: false });
   const accepted = await Offer.updateOne({ _id: offer._id, status: 'pending' }, {
-    $set: { status: 'accepted', acceptedByAssistant: true, respondedAt: new Date() },
+    $set: { ...await offerAcceptanceFields({ offer, listing, session }), acceptedByAssistant: true },
   }, { session });
   if (!accepted.modifiedCount) return null;
   await Listing.updateOne(scope, { $set: { status: 'pending', assistantAcceptedOffer: offer._id } }, { session });
