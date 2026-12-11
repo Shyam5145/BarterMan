@@ -12,6 +12,7 @@ import { queueAssistantReply } from '../services/assistant/chat.js';
 import { learnFromOffer } from '../services/assistant/memory.js';
 import { publishMessage, saveMessage } from '../services/chat.js';
 import { autoAcceptFormalOffer } from '../services/assistant/offerAcceptance.js';
+import { offerAcceptanceFields } from '../services/offerReceipts.js';
 
 /**
  * Price offers. Every offer and every reply is also posted as a message in the chat, and both
@@ -35,6 +36,38 @@ function askingPrice(listing) {
 }
 
 const notFound = () => new ApiError(404, 'OFFER_NOT_FOUND', "This offer doesn't exist.");
+
+function buyerReceipts(buyer) {
+  return { buyer, status: 'accepted', 'receipt.product': { $exists: true } };
+}
+
+offersRouter.get('/receipts/next', asyncHandler(async (req, res) => {
+  const offer = await Offer.findOne({ ...buyerReceipts(req.user._id), 'receipt.dismissedAt': null })
+    .sort({ respondedAt: 1, _id: 1 }).select('receipt conversation amount respondedAt').lean();
+  res.set('Cache-Control', 'no-store').json({ receipt: offer ? {
+    id: String(offer._id),
+    conversationId: String(offer.conversation),
+    product: offer.receipt.product,
+    sellerName: offer.receipt.sellerName,
+    buyerName: offer.receipt.buyerName,
+    listingPrice: offer.receipt.listingPrice ?? null,
+    acceptedPrice: offer.amount,
+    acceptedAt: offer.respondedAt,
+  } : null });
+}));
+
+offersRouter.patch('/:id/receipt', validateBody(z.object({
+  action: z.enum(['view', 'dismiss']),
+}).strict()), asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw notFound();
+  const update = { 'receipt.viewedAt': { $ifNull: ['$receipt.viewedAt', '$$NOW'] } };
+  if (req.body.action === 'dismiss') {
+    update['receipt.dismissedAt'] = { $ifNull: ['$receipt.dismissedAt', '$$NOW'] };
+  }
+  const result = await Offer.updateOne({ _id: req.params.id, ...buyerReceipts(req.user._id) }, [{ $set: update }], { timestamps: false });
+  if (!result.matchedCount) throw notFound();
+  res.json({ ok: true });
+}));
 
 function publicUser(user) {
   if (!user?._id) return { id: String(user ?? ''), name: 'Barterman student', avatarUrl: '', college: '', course: '', year: '' };
@@ -231,7 +264,6 @@ offersRouter.patch(
         if (!listing || !OFFERABLE_STATUSES.includes(listing.status)) {
           throw new ApiError(409, 'LISTING_UNAVAILABLE', 'This listing is no longer available.');
         }
-        offer.status = 'accepted';
         event = 'accepted';
         text = `Accepted the offer of ${formatInr(offer.amount)} for "${title}". Let's arrange the pickup.`;
       } else if (action === 'reject') {
@@ -263,7 +295,6 @@ offersRouter.patch(
         event = 'counter_accepted';
         text = `Accepted the counteroffer of ${formatInr(offer.counterAmount)} for "${title}". Let's arrange the pickup.`;
         offer.amount = offer.counterAmount;
-        offer.status = 'accepted';
       } else {
         offer.status = 'withdrawn';
         event = 'counter_declined';
@@ -273,14 +304,15 @@ offersRouter.patch(
       throw new ApiError(400, 'INVALID_ACTION', 'Only the seller can counter an offer.');
     }
 
-    offer.respondedAt = new Date();
-    await offer.save({ session });
-
-    if (offer.status === 'accepted' && listing) {
+    if (action === 'accept') {
+      offer.set(await offerAcceptanceFields({ offer, listing, session }));
       listing.status = 'pending';
       listing.assistantAcceptedOffer = offer._id;
       await listing.save({ session });
+    } else {
+      offer.respondedAt = new Date();
     }
+    await offer.save({ session });
 
     const conversation = await Conversation.findById(offer.conversation).session(session);
     const posted = conversation && await saveMessage(conversation, me, text, { offer: { id: offer._id, event, amount: eventAmount }, session });

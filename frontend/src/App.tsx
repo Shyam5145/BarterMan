@@ -1,5 +1,6 @@
 import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react"
 import { motion, useMotionValueEvent, useScroll } from "motion/react"
+import DrapeBackground from "./components/kokonutui/drape-background"
 import { ContainerScroll } from "./components/ui/container-scroll-animation"
 import { GooeyInput } from "./components/ui/gooey-input"
 import { FlipWords } from "./components/ui/flip-words"
@@ -13,6 +14,7 @@ import Messages from "./pages/Messages"
 import SellerAssistant from "./pages/SellerAssistant"
 import ListingAIConfiguration from "./components/ListingAIConfiguration"
 import AssistantLandingPreview from "./components/AssistantLandingPreview"
+import BuyerOfferReceipts from "./components/BuyerOfferReceipts"
 import { emptyListingAssistant, fetchListingAssistant, type LearnedItem, type ListingAssistantPreferences } from "./lib/assistant"
 import Profile from "./pages/Profile"
 import { useWishlist } from "./context/WishlistContext"
@@ -499,36 +501,38 @@ function PublicLanding({ go }: { go: (route: Route) => void }) {
 
   return (
     <main className="public-landing">
-      <section className="phone-hero" aria-label="Barterman campus marketplace">
-        <ContainerScroll
-          titleComponent={
-            <div className="phone-hero-title" data-scroll-reveal>
-              <span className="phone-hero-eyebrow">Campus marketplace</span>
-              <h1>
-                <strong>Barterman</strong>
-                <span>Campus exchange, made simple.</span>
-              </h1>
-            </div>
-          }
-        >
-          <img
-            src="/assets/d3be5aa0-97c1-43e3-b912-b9e6e2b53b07.png"
-            alt="Thank you for ordering from Barterman"
-            className="w-full h-full object-cover object-center rounded-xl"
-            draggable={false}
-          />
-        </ContainerScroll>
-      </section>
+      <DrapeBackground className="block min-h-0 bg-white dark:bg-white">
+        <section className="phone-hero bg-transparent!" aria-label="Barterman campus marketplace">
+          <ContainerScroll
+            titleComponent={
+              <div className="phone-hero-title" data-scroll-reveal>
+                <span className="phone-hero-eyebrow">Campus marketplace</span>
+                <h1>
+                  <strong>Barterman</strong>
+                  <span>Campus exchange, made simple.</span>
+                </h1>
+              </div>
+            }
+          >
+            <img
+              src="/assets/d3be5aa0-97c1-43e3-b912-b9e6e2b53b07.png"
+              alt="Thank you for ordering from Barterman"
+              className="w-full h-full object-cover object-center rounded-xl"
+              draggable={false}
+            />
+          </ContainerScroll>
+        </section>
 
-      <section className="landing-flip-words" aria-label="Explore Barterman">
-        <p data-scroll-reveal>
-          Just <FlipWords words={["buy", "sell", "rent"]} className="landing-flip-word" /> goods with Barterman.
-        </p>
-        <span data-scroll-reveal>Buy, sell, rent, and trade with verified students nearby.</span>
-        <button className="forest-button landing-marketplace-cta" data-scroll-reveal onClick={() => go("/marketplace")}>
-          Explore marketplace
-        </button>
-      </section>
+        <section className="landing-flip-words relative -mt-3" aria-label="Explore Barterman">
+          <p data-scroll-reveal>
+            Just <FlipWords words={["buy", "sell", "rent"]} className="landing-flip-word" /> goods with Barterman.
+          </p>
+          <span data-scroll-reveal>Buy, sell, rent, and trade with verified students nearby.</span>
+          <button className="forest-button landing-marketplace-cta" data-scroll-reveal onClick={() => go("/marketplace")}>
+            Explore marketplace
+          </button>
+        </section>
+      </DrapeBackground>
 
       <section id="featured-listings" className="landing-section landing-featured-section" aria-labelledby="featured-heading">
         <div className="landing-section-heading" data-scroll-reveal>
@@ -557,11 +561,6 @@ function PublicLanding({ go }: { go: (route: Route) => void }) {
               <li data-scroll-reveal key={feature.title}><span aria-hidden="true">✓</span><div><strong>{feature.title}</strong><p>{feature.description}</p></div></li>
             ))}
           </ul>
-          <button className="forest-button" onClick={() => {
-            const demo = document.getElementById("assistant-landing-demo")
-            demo?.scrollIntoView({ block: "center" })
-            demo?.querySelector("button")?.focus({ preventScroll: true })
-          }}>Try a sample reply</button>
         </div>
         <div className="ai-chat-preview" data-scroll-reveal>
           <div className="ai-chat-header">
@@ -569,7 +568,7 @@ function PublicLanding({ go }: { go: (route: Route) => void }) {
             <span>Seller assistant</span>
             <small>Product preview</small>
           </div>
-          <AssistantLandingPreview onSignUp={() => go("/register")} onViewProduct={(id) => go(`/product/${encodeURIComponent(id)}`)} />
+          <AssistantLandingPreview />
         </div>
       </section>
 
@@ -3028,6 +3027,8 @@ export default function App() {
         </main>
       )}
       {!authRoute && <Footer go={go} route={route} />}
+      {auth.status === "ready" && <BuyerOfferReceipts key={auth.user?.id}
+        openChat={(id) => navigate(`/messages?conversation=${encodeURIComponent(id)}`)} />}
     </>
   )
 }
